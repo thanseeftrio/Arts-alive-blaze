@@ -11,10 +11,9 @@ import {
   getZoneLabel,
   type ZoneId,
 } from "@/lib/fest-data";
-import { festQueryOptions, useFestData } from "@/lib/use-fest";
+import { useFestData } from "@/lib/use-fest";
 
 export const Route = createFileRoute("/results")({
-  loader: ({ context }) => context.queryClient.ensureQueryData(festQueryOptions),
   head: () => ({
     meta: [
       { title: "Live Results & Leaderboard — Arts alive Blaze 8.0" },

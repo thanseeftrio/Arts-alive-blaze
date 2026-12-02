@@ -69,3 +69,26 @@ end;
 $$;
 
 grant execute on function public.upsert_fest_state(text, text, jsonb) to anon, authenticated;
+
+create or replace function public.verify_fest_passcode(p_passcode text)
+returns boolean
+language plpgsql
+security definer
+set search_path = public, private, extensions
+as $$
+declare
+  v_hash text;
+begin
+  select secret_hash into v_hash
+  from private.admin_config
+  where id = 'default';
+
+  if v_hash is null then
+    return false;
+  end if;
+
+  return extensions.crypt(coalesce(trim(p_passcode), ''), v_hash) = v_hash;
+end;
+$$;
+
+grant execute on function public.verify_fest_passcode(text) to anon, authenticated;

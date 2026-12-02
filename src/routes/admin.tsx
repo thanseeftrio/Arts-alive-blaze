@@ -1,6 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useServerFn } from "@tanstack/react-start";
 import {
   CheckCircle2,
   Copy,
@@ -17,6 +16,15 @@ import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
+  deleteCompetitionClient,
+  publishCompetitionResultClient,
+  syncStateToSupabaseClient,
+  updateFestSettingsClient,
+  upsertCompetitionClient,
+  upsertStudentClient,
+  verifyOrganizerPasscodeClient,
+} from "@/lib/fest-api";
+import {
   ZONES,
   calculateSuggestedPoints,
   getZoneLabel,
@@ -26,19 +34,9 @@ import {
   type ProgramStage,
   type ZoneId,
 } from "@/lib/fest-data";
-import {
-  deleteCompetition,
-  publishCompetitionResult,
-  syncStateToSupabase,
-  updateFestSettings,
-  upsertCompetition,
-  upsertStudent,
-  verifyOrganizerPasscode,
-} from "@/lib/fest.functions";
-import { festQueryOptions, useFestData } from "@/lib/use-fest";
+import { useFestData } from "@/lib/use-fest";
 
 export const Route = createFileRoute("/admin")({
-  loader: ({ context }) => context.queryClient.ensureQueryData(festQueryOptions),
   head: () => ({
     meta: [
       { title: "Organizer Result Desk — Arts alive Blaze 8.0" },
@@ -70,14 +68,6 @@ grant execute on function public.upsert_fest_state(text, text, jsonb) to anon, a
 function AdminDesk() {
   const { state, supabaseConnected, supabaseError } = useFestData();
   const queryClient = useQueryClient();
-
-  const verifyFn = useServerFn(verifyOrganizerPasscode);
-  const publishFn = useServerFn(publishCompetitionResult);
-  const upsertCompFn = useServerFn(upsertCompetition);
-  const deleteCompFn = useServerFn(deleteCompetition);
-  const upsertStudentFn = useServerFn(upsertStudent);
-  const updateSettingsFn = useServerFn(updateFestSettings);
-  const syncFn = useServerFn(syncStateToSupabase);
 
   const [passcode, setPasscode] = useState("");
   const [unlocked, setUnlocked] = useState(false);
@@ -163,7 +153,7 @@ function AdminDesk() {
     e.preventDefault();
     setBusy(true);
     try {
-      const res = await verifyFn({ data: { passcode } });
+      const res = await verifyOrganizerPasscodeClient({ passcode });
       if (!res.ok) {
         toast.error("Incorrect passcode. Default passcode is blaze8.");
       } else {
@@ -191,14 +181,12 @@ function AdminDesk() {
           (p.teamId && selectedComp.isGroup) ||
           (p.customLabel && p.customLabel.trim().length > 0),
       );
-      const res = await publishFn({
-        data: {
-          passcode,
-          competitionId: selectedComp.id,
-          status: editStatus,
-          placements: cleaned,
-          notes: editNotes.trim() || undefined,
-        },
+      const res = await publishCompetitionResultClient({
+        passcode,
+        competitionId: selectedComp.id,
+        status: editStatus,
+        placements: cleaned,
+        notes: editNotes.trim() || undefined,
       });
       await refreshData();
       toast.success(
@@ -224,18 +212,16 @@ function AdminDesk() {
           .map((s) => s.trim())
           .filter(Boolean);
 
-      await upsertCompFn({
-        data: {
-          passcode,
-          name: compName.trim(),
-          zone: compZone,
-          stage: compStage,
-          isGroup: compIsGroup,
-          participants: [
-            { teamId: "der-zenix", studentCodes: parseCodes(zenixCodesInput) },
-            { teamId: "der-zorvex", studentCodes: parseCodes(zorvexCodesInput) },
-          ],
-        },
+      await upsertCompetitionClient({
+        passcode,
+        name: compName.trim(),
+        zone: compZone,
+        stage: compStage,
+        isGroup: compIsGroup,
+        participants: [
+          { teamId: "der-zenix", studentCodes: parseCodes(zenixCodesInput) },
+          { teamId: "der-zorvex", studentCodes: parseCodes(zorvexCodesInput) },
+        ],
       });
       setCompName("");
       setZenixCodesInput("");
@@ -256,15 +242,13 @@ function AdminDesk() {
     try {
       const parts = stuName.trim().split(/\s+/);
       const shortName = parts[parts.length - 1] || stuName.trim();
-      await upsertStudentFn({
-        data: {
-          passcode,
-          code: stuCode.trim(),
-          name: stuName.trim(),
-          shortName,
-          zone: stuZone,
-          teamId: stuTeam || null,
-        },
+      await upsertStudentClient({
+        passcode,
+        code: stuCode.trim(),
+        name: stuName.trim(),
+        shortName,
+        zone: stuZone,
+        teamId: stuTeam || null,
       });
       setStuCode("");
       setStuName("");
@@ -281,15 +265,13 @@ function AdminDesk() {
     e.preventDefault();
     setBusy(true);
     try {
-      const res = await updateSettingsFn({
-        data: {
-          passcode,
-          announcement,
-          teamBonuses: state.teams.map((t) => ({
-            teamId: t.id,
-            bonusPoints: Number(bonuses[t.id] ?? 0),
-          })),
-        },
+      const res = await updateFestSettingsClient({
+        passcode,
+        announcement,
+        teamBonuses: state.teams.map((t) => ({
+          teamId: t.id,
+          bonusPoints: Number(bonuses[t.id] ?? 0),
+        })),
       });
       await refreshData();
       toast.success(
@@ -307,7 +289,7 @@ function AdminDesk() {
   const handleManualSync = async () => {
     setBusy(true);
     try {
-      const res = await syncFn({ data: { passcode } });
+      const res = await syncStateToSupabaseClient({ passcode });
       await refreshData();
       if (res.supabaseSynced) {
         toast.success("All fest data synced to Supabase (eeantqytjlswoshcxfen)!");
@@ -915,7 +897,7 @@ function AdminDesk() {
                     type="button"
                     onClick={async () => {
                       if (!window.confirm(`Delete "${c.name}"?`)) return;
-                      await deleteCompFn({ data: { passcode, competitionId: c.id } });
+                      await deleteCompetitionClient({ passcode, competitionId: c.id });
                       await refreshData();
                       toast.success(`Removed ${c.name}`);
                     }}

@@ -1,10 +1,10 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
+import { fetchFestData } from "./fest-api";
 import { createInitialFestState } from "./fest-data";
-import { getFestData } from "./fest.functions";
 
 export const festQueryOptions = queryOptions({
   queryKey: ["fest-data"],
-  queryFn: () => getFestData(),
+  queryFn: () => fetchFestData(),
   staleTime: 8_000,
   refetchInterval: 15_000,
 });

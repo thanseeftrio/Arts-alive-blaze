@@ -3,7 +3,7 @@ import { CheckCircle2, Mic2, Palette, Search, Users } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ZONES, getZoneLabel, type ProgramStage, type ZoneId } from "@/lib/fest-data";
-import { festQueryOptions, useFestData } from "@/lib/use-fest";
+import { useFestData } from "@/lib/use-fest";
 
 export const Route = createFileRoute("/competitions")({
   validateSearch: (search: Record<string, unknown>): { zone?: ZoneId } => {
@@ -13,7 +13,6 @@ export const Route = createFileRoute("/competitions")({
     }
     return {};
   },
-  loader: ({ context }) => context.queryClient.ensureQueryData(festQueryOptions),
   head: () => ({
     meta: [
       { title: "Competitions & Lineups — Arts alive Blaze 8.0" },

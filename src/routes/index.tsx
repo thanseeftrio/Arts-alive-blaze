@@ -19,10 +19,9 @@ import {
   festMeta,
   getZoneLabel,
 } from "@/lib/fest-data";
-import { festQueryOptions, useFestData } from "@/lib/use-fest";
+import { useFestData } from "@/lib/use-fest";
 
 export const Route = createFileRoute("/")({
-  loader: ({ context }) => context.queryClient.ensureQueryData(festQueryOptions),
   head: () => ({
     meta: [
       { title: "Arts alive — Blaze 8.0 | Faded Papyrus" },

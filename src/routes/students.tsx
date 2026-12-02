@@ -15,7 +15,7 @@ import {
   type StudentSummary,
   type ZoneId,
 } from "@/lib/fest-data";
-import { festQueryOptions, useFestData } from "@/lib/use-fest";
+import { useFestData } from "@/lib/use-fest";
 
 export const Route = createFileRoute("/students")({
   validateSearch: (search: Record<string, unknown>): { q?: string } => {
@@ -23,7 +23,6 @@ export const Route = createFileRoute("/students")({
       ? { q: search["q"].trim() }
       : {};
   },
-  loader: ({ context }) => context.queryClient.ensureQueryData(festQueryOptions),
   head: () => ({
     meta: [
       { title: "Contestants & Chest Lookup — Arts alive Blaze 8.0" },
