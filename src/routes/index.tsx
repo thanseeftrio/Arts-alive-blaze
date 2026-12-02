@@ -225,14 +225,44 @@ function Index() {
           <ArrowRight className="h-3.5 w-3.5 text-primary" />
         </Link>
 
-        <img
-          src="/fest/logo-arts-alive.png"
-          alt="Arts alive Blaze 8.0 emblem"
-          width={200}
-          height={100}
-          className="animate-fade-up mb-5 h-20 w-auto object-contain sm:h-24"
-          style={{ animationDelay: "80ms" }}
-        />
+        {/* Logo flanked by stickers on mobile & tablet (desktop uses the absolute stickers below) */}
+        <div className="mb-5 flex items-center justify-center gap-3 sm:gap-6">
+          <span
+            className="animate-float sticker-lime shadow-sticker inline-flex h-[72px] w-[72px] shrink-0 flex-col items-center justify-center text-sticker-ink sm:h-24 sm:w-24 xl:hidden"
+            style={{
+              ["--r" as string]: "-8deg",
+              clipPath:
+                "polygon(50% 0,61% 12%,78% 6%,80% 23%,96% 28%,88% 43%,100% 55%,85% 64%,90% 82%,72% 82%,64% 98%,50% 88%,36% 98%,28% 82%,10% 82%,15% 64%,0 55%,12% 43%,4% 28%,20% 23%,22% 6%,39% 12%)",
+              animationDelay: "500ms",
+            }}
+            aria-hidden="true"
+          >
+            <span className="font-display text-2xl leading-none sm:text-3xl">
+              {state.competitions.length}
+            </span>
+            <span className="text-[9px] font-bold uppercase sm:text-[10px]">Events</span>
+          </span>
+
+          <img
+            src="/fest/logo-arts-alive.png"
+            alt="Arts alive Blaze 8.0 emblem"
+            width={200}
+            height={100}
+            className="animate-fade-up h-16 w-auto object-contain sm:h-24"
+            style={{ animationDelay: "80ms" }}
+          />
+
+          <span
+            className="animate-float sticker-sun shadow-sticker inline-flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-full border-2 border-foreground/30 text-sticker-ink sm:h-20 sm:w-20 xl:hidden"
+            style={{ ["--r" as string]: "9deg", animationDelay: "650ms" }}
+            aria-hidden="true"
+          >
+            <span className="font-display text-xl leading-none sm:text-2xl">8.0</span>
+            <span className="mt-0.5 text-[7px] font-bold uppercase tracking-wider sm:text-[8px]">
+              Blaze Edition
+            </span>
+          </span>
+        </div>
 
         <h1 className="font-display text-[14.5vw] uppercase leading-[0.88] tracking-tight text-foreground md:text-[8.2vw]">
           <span className="sr-only">
@@ -251,6 +281,22 @@ function Index() {
           Traces <span className="text-[#e04832] not-italic font-semibold">Of</span> a Silenced
           Brilliance
         </p>
+
+        {/* Pill stickers on mobile & tablet */}
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-4 xl:hidden" aria-hidden="true">
+          <span
+            className="animate-float sticker-orange shadow-sticker inline-block rounded-full border-2 border-primary/40 px-4 py-1.5 text-sm font-bold text-white sm:px-5 sm:py-2 sm:text-base"
+            style={{ ["--r" as string]: "-6deg", animationDelay: "800ms" }}
+          >
+            Dec 4, 5, 6, 7
+          </span>
+          <span
+            className="animate-float sticker-pink shadow-sticker inline-block rounded-full border-2 border-primary/35 px-4 py-1.5 text-sm font-bold text-white sm:px-5 sm:py-2 sm:text-base"
+            style={{ ["--r" as string]: "5deg", animationDelay: "950ms" }}
+          >
+            ZENIX vs ZORVEX
+          </span>
+        </div>
 
         {/* Floating fest stickers */}
         <span
