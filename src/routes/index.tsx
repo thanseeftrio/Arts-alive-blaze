@@ -226,9 +226,9 @@ function Index() {
         </Link>
 
         {/* Logo flanked by stickers on mobile & tablet (desktop uses the absolute stickers below) */}
-        <div className="mb-5 flex items-center justify-center gap-3 sm:gap-6">
+        <div className="mb-5 flex w-full max-w-md items-center justify-between gap-2 sm:max-w-2xl xl:w-auto xl:max-w-none xl:justify-center">
           <span
-            className="animate-float sticker-lime shadow-sticker inline-flex h-[72px] w-[72px] shrink-0 flex-col items-center justify-center text-sticker-ink sm:h-24 sm:w-24 xl:hidden"
+            className="animate-float sticker-lime shadow-sticker -ml-2 inline-flex h-[72px] w-[72px] shrink-0 flex-col items-center justify-center text-sticker-ink sm:ml-0 sm:h-24 sm:w-24 xl:hidden"
             style={{
               ["--r" as string]: "-8deg",
               clipPath:
@@ -248,12 +248,12 @@ function Index() {
             alt="Arts alive Blaze 8.0 emblem"
             width={200}
             height={100}
-            className="animate-fade-up h-16 w-auto object-contain sm:h-24"
+            className="animate-fade-up h-[88px] w-auto min-w-0 object-contain sm:h-32 xl:h-28"
             style={{ animationDelay: "80ms" }}
           />
 
           <span
-            className="animate-float sticker-sun shadow-sticker inline-flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-full border-2 border-foreground/30 text-sticker-ink sm:h-20 sm:w-20 xl:hidden"
+            className="animate-float sticker-sun shadow-sticker -mr-2 inline-flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-full border-2 border-foreground/30 text-sticker-ink sm:mr-0 sm:h-20 sm:w-20 xl:hidden"
             style={{ ["--r" as string]: "9deg", animationDelay: "650ms" }}
             aria-hidden="true"
           >
@@ -283,15 +283,15 @@ function Index() {
         </p>
 
         {/* Pill stickers on mobile & tablet */}
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-4 xl:hidden" aria-hidden="true">
+        <div className="mt-6 flex w-full max-w-md items-center justify-between gap-3 sm:max-w-2xl xl:hidden" aria-hidden="true">
           <span
-            className="animate-float sticker-orange shadow-sticker inline-block rounded-full border-2 border-primary/40 px-4 py-1.5 text-sm font-bold text-white sm:px-5 sm:py-2 sm:text-base"
+            className="animate-float sticker-orange shadow-sticker -ml-2 inline-block rounded-full border-2 border-primary/40 px-4 py-1.5 text-sm font-bold text-white sm:ml-0 sm:px-5 sm:py-2 sm:text-base"
             style={{ ["--r" as string]: "-6deg", animationDelay: "800ms" }}
           >
             Dec 4, 5, 6, 7
           </span>
           <span
-            className="animate-float sticker-pink shadow-sticker inline-block rounded-full border-2 border-primary/35 px-4 py-1.5 text-sm font-bold text-white sm:px-5 sm:py-2 sm:text-base"
+            className="animate-float sticker-pink shadow-sticker -mr-2 inline-block rounded-full border-2 border-primary/35 px-4 py-1.5 text-sm font-bold text-white sm:mr-0 sm:px-5 sm:py-2 sm:text-base"
             style={{ ["--r" as string]: "5deg", animationDelay: "950ms" }}
           >
             ZENIX vs ZORVEX
