@@ -244,7 +244,7 @@ function Index() {
           </span>
 
           <img
-            src="/fest/logo-arts-alive.png"
+            src="/fest/logo-hero-icons.png"
             alt="Arts alive Blaze 8.0 emblem"
             width={200}
             height={100}
@@ -273,14 +273,6 @@ function Index() {
             <Line text="BLAZE 8.0 FEST" delay={260} />
           </span>
         </h1>
-
-        <p
-          className="font-serif-editorial animate-fade-up mt-4 text-2xl italic text-primary sm:text-3xl md:text-4xl"
-          style={{ animationDelay: "380ms" }}
-        >
-          Traces <span className="text-[#e04832] not-italic font-semibold">Of</span> a Silenced
-          Brilliance
-        </p>
 
         {/* Pill stickers on mobile & tablet */}
         <div className="mt-6 flex w-full max-w-md items-center justify-between gap-3 sm:max-w-2xl xl:hidden" aria-hidden="true">
