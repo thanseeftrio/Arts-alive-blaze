@@ -298,3 +298,39 @@
   .process-visible .process-card, .process-visible .process-path path { animation: none; }
   .process-path path { stroke-dashoffset: 0; }
 }
+
+@media print {
+  header,
+  footer,
+  .bottom-nav,
+  .no-print {
+    display: none !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #000000 !important;
+  }
+
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .print-call-sheet {
+    display: block !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 8mm !important;
+  }
+
+  .print-call-sheet * {
+    color: #000000 !important;
+    border-color: #333333 !important;
+    background: transparent !important;
+  }
+}

@@ -226,7 +226,8 @@ function CompetitionsPage() {
                                   {tm ? ` · ${tm.name}` : ""}
                                 </span>
                                 <span className="text-xs font-bold text-primary">
-                                  {win.grade !== "none" ? `${win.grade} · ` : ""}+{win.points} pts
+                                  {typeof win.avgMark === "number" ? `${win.avgMark}/10 · ` : ""}+
+                                  {win.points} pts
                                 </span>
                               </div>
                             );

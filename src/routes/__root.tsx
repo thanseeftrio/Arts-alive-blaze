@@ -13,6 +13,7 @@ import { Toaster } from "@/components/ui/sonner";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
+import { useFestRealtimeSync } from "../lib/use-fest";
 import { BottomNav, Header, Footer } from "@/components/site";
 
 function NotFoundComponent() {
@@ -120,11 +121,17 @@ function RootShell({ children }: { children: ReactNode }) {
   );
 }
 
+function RealtimeSubscriber() {
+  useFestRealtimeSync();
+  return null;
+}
+
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
 
   return (
     <QueryClientProvider client={queryClient}>
+      <RealtimeSubscriber />
       <Header />
       <a href="#main-content" className="skip-link">
         Skip to content

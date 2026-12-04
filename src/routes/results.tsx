@@ -300,9 +300,9 @@ function ResultsPage() {
                                 <span className="font-display text-sm uppercase text-primary">
                                   {medal}
                                 </span>
-                                {win.grade !== "none" && (
+                                {typeof win.avgMark === "number" && (
                                   <span className="rounded bg-primary/20 px-1.5 py-0.5 text-[11px] font-bold text-primary">
-                                    Grade {win.grade}
+                                    Avg {win.avgMark}/10
                                   </span>
                                 )}
                               </div>

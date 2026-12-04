@@ -300,8 +300,7 @@ function StudentsPage() {
                           </span>
                         </div>
                         <span className="font-display text-xl text-primary">
-                          {placement.grade !== "none" ? `${placement.grade} · ` : ""}+
-                          {placement.points} pts
+                          +{placement.points} pts
                         </span>
                       </div>
                     ))}

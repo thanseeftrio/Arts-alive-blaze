@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdminRouteImport } from './routes/admin'
 import { Route as CompetitionsRouteImport } from './routes/competitions'
+import { Route as JudgeRouteImport } from './routes/judge'
 import { Route as ResultsRouteImport } from './routes/results'
 import { Route as StudentsRouteImport } from './routes/students'
 
@@ -30,6 +31,11 @@ const CompetitionsRoute = CompetitionsRouteImport.update({
   path: '/competitions',
   getParentRoute: () => rootRouteImport,
 } as any)
+const JudgeRoute = JudgeRouteImport.update({
+  id: '/judge',
+  path: '/judge',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ResultsRoute = ResultsRouteImport.update({
   id: '/results',
   path: '/results',
@@ -45,6 +51,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
   '/competitions': typeof CompetitionsRoute
+  '/judge': typeof JudgeRoute
   '/results': typeof ResultsRoute
   '/students': typeof StudentsRoute
 }
@@ -52,6 +59,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
   '/competitions': typeof CompetitionsRoute
+  '/judge': typeof JudgeRoute
   '/results': typeof ResultsRoute
   '/students': typeof StudentsRoute
 }
@@ -60,21 +68,31 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
   '/competitions': typeof CompetitionsRoute
+  '/judge': typeof JudgeRoute
   '/results': typeof ResultsRoute
   '/students': typeof StudentsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/admin' | '/competitions' | '/results' | '/students'
+  fullPaths:
+    '/' | '/admin' | '/competitions' | '/judge' | '/results' | '/students'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/admin' | '/competitions' | '/results' | '/students'
-  id: '__root__' | '/' | '/admin' | '/competitions' | '/results' | '/students'
+  to: '/' | '/admin' | '/competitions' | '/judge' | '/results' | '/students'
+  id:
+    | '__root__'
+    | '/'
+    | '/admin'
+    | '/competitions'
+    | '/judge'
+    | '/results'
+    | '/students'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AdminRoute: typeof AdminRoute
   CompetitionsRoute: typeof CompetitionsRoute
+  JudgeRoute: typeof JudgeRoute
   ResultsRoute: typeof ResultsRoute
   StudentsRoute: typeof StudentsRoute
 }
@@ -102,6 +120,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CompetitionsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/judge': {
+      id: '/judge'
+      path: '/judge'
+      fullPath: '/judge'
+      preLoaderRoute: typeof JudgeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/results': {
       id: '/results'
       path: '/results'
@@ -123,6 +148,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdminRoute: AdminRoute,
   CompetitionsRoute: CompetitionsRoute,
+  JudgeRoute: JudgeRoute,
   ResultsRoute: ResultsRoute,
   StudentsRoute: StudentsRoute,
 }

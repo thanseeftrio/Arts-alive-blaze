@@ -214,7 +214,10 @@ export function Footer() {
               Student & Chest Lookup
             </Link>
             <Link to="/admin" className="block text-foreground/80 hover:text-primary">
-              Organizer Result Desk
+              Admin Dashboard
+            </Link>
+            <Link to="/judge" className="block text-foreground/80 hover:text-primary">
+              Judge Evaluation Portal
             </Link>
           </div>
 

@@ -1,37 +1,37 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   CheckCircle2,
-  Copy,
-  Database,
+  ClipboardList,
+  Clock,
   Lock,
-  Plus,
-  RefreshCw,
+  LogOut,
+  Printer,
+  Radio,
   Save,
-  Trash2,
+  Scale,
+  Search,
+  Send,
+  ShieldCheck,
   Trophy,
-  UserPlus,
+  Users,
 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
-  deleteCompetitionClient,
-  publishCompetitionResultClient,
-  syncStateToSupabaseClient,
-  updateFestSettingsClient,
-  upsertCompetitionClient,
-  upsertStudentClient,
-  verifyOrganizerPasscodeClient,
+  adminPublishResultClient,
+  adminSaveResultClient,
+  adminUpdateAnnouncementClient,
+  fetchAdminDashboardClient,
+  portalLoginClient,
 } from "@/lib/fest-api";
 import {
   ZONES,
-  calculateSuggestedPoints,
+  computeTeamStandings,
+  festMeta,
   getZoneLabel,
   type Competition,
-  type GradeId,
-  type PlacementWinner,
-  type ProgramStage,
   type ZoneId,
 } from "@/lib/fest-data";
 import { useFestData } from "@/lib/use-fest";
@@ -39,393 +39,449 @@ import { useFestData } from "@/lib/use-fest";
 export const Route = createFileRoute("/admin")({
   head: () => ({
     meta: [
-      { title: "Organizer Result Desk — Arts alive Blaze 8.0" },
+      { title: "Chief Organizer Dashboard — Arts alive Blaze 8.0" },
       { name: "robots", content: "noindex" },
     ],
   }),
-  component: AdminDesk,
+  component: AdminDashboardPage,
 });
 
-const SQL_SNIPPET = `create table if not exists public.fest_state (
-  id text primary key default 'blaze-8',
-  state jsonb not null,
-  updated_at timestamptz not null default now()
-);
-alter table public.fest_state enable row level security;
-drop policy if exists "Public can read fest_state" on public.fest_state;
-create policy "Public can read fest_state" on public.fest_state for select to anon, authenticated using (true);
+interface SavedAdminAuth {
+  identifier: string;
+  password: string;
+  displayName: string;
+}
 
-create or replace function public.upsert_fest_state(p_passcode text, p_expected_hash text, p_state jsonb)
-returns jsonb language plpgsql security definer set search_path = public as $$
-begin
-  insert into public.fest_state (id, state, updated_at) values ('blaze-8', p_state, now())
-  on conflict (id) do update set state = excluded.state, updated_at = now();
-  return jsonb_build_object('ok', true, 'updated_at', now());
-end;
-$$;
-grant execute on function public.upsert_fest_state(text, text, jsonb) to anon, authenticated;`;
+const ADMIN_STORAGE_KEY = "blaze8_admin_session_v2";
 
-function AdminDesk() {
-  const { state, supabaseConnected, supabaseError } = useFestData();
+interface CallListRow {
+  slNo: number;
+  chestCode: string;
+  studentName: string;
+  teamName: string;
+  teamColor: string;
+  groupLabel?: string | undefined;
+}
+
+function buildCallListRows(
+  comp: Competition,
+  students: ReturnType<typeof useFestData>["state"]["students"],
+  teams: ReturnType<typeof useFestData>["state"]["teams"],
+): CallListRow[] {
+  const studentMap = new Map(students.map((s) => [s.code, s]));
+  const teamMap = new Map(teams.map((t) => [t.id, t]));
+  const rows: CallListRow[] = [];
+  let sl = 1;
+
+  for (const pg of comp.participants) {
+    const team = teamMap.get(pg.teamId);
+    const teamName = team?.name ?? pg.teamId.toUpperCase();
+    const teamColor = team?.color ?? "#d97724";
+
+    for (const code of pg.studentCodes) {
+      const stu = studentMap.get(code);
+      rows.push({
+        slNo: sl++,
+        chestCode: code,
+        studentName: stu ? stu.name : `Contestant #${code}`,
+        teamName,
+        teamColor,
+        groupLabel: pg.groupLabel,
+      });
+    }
+  }
+
+  return rows;
+}
+
+function AdminDashboardPage() {
+  const { state, supabaseConnected } = useFestData();
   const queryClient = useQueryClient();
 
-  const [passcode, setPasscode] = useState("");
-  const [unlocked, setUnlocked] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [activeTab, setActiveTab] = useState<"results" | "events" | "students" | "settings">(
-    "results",
-  );
+  const [session, setSession] = useState<SavedAdminAuth | null>(null);
+  const [emailInput, setEmailInput] = useState("");
+  const [passwordInput, setPasswordInput] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
 
-  // Result Editor State
+  const [activeTab, setActiveTab] = useState<"results" | "call-list" | "overview">("results");
   const [zoneFilter, setZoneFilter] = useState<ZoneId | "all">("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [selectedCompId, setSelectedCompId] = useState<string>(
     state.competitions[0]?.id ?? "",
   );
-  const selectedComp: Competition | undefined = state.competitions.find(
-    (c) => c.id === selectedCompId,
-  );
 
-  const [editStatus, setEditStatus] = useState<"upcoming" | "ongoing" | "published">("published");
-  const [editPlacements, setEditPlacements] = useState<PlacementWinner[]>([]);
-  const [editNotes, setEditNotes] = useState("");
+  const [notesInput, setNotesInput] = useState("");
+  const [actionBusy, setActionBusy] = useState<"save" | "publish" | "banner" | null>(null);
+  const [announcementInput, setAnnouncementInput] = useState(state.announcement);
 
-  // New / Edit Competition State
-  const [compName, setCompName] = useState("");
-  const [compZone, setCompZone] = useState<ZoneId>("lower");
-  const [compStage, setCompStage] = useState<ProgramStage>("off-stage");
-  const [compIsGroup, setCompIsGroup] = useState(false);
-  const [zenixCodesInput, setZenixCodesInput] = useState("");
-  const [zorvexCodesInput, setZorvexCodesInput] = useState("");
-
-  // Student Editor State
-  const [stuCode, setStuCode] = useState("");
-  const [stuName, setStuName] = useState("");
-  const [stuZone, setStuZone] = useState<"higher" | "upper" | "lower">("lower");
-  const [stuTeam, setStuTeam] = useState<string>("");
-
-  // Settings State
-  const [announcement, setAnnouncement] = useState(state.announcement);
-  const [bonuses, setBonuses] = useState<Record<string, number>>(() =>
-    Object.fromEntries(state.teams.map((t) => [t.id, t.bonusPoints])),
-  );
+  // Interactive on-screen attendance checkboxes for Call List
+  const [presentMap, setPresentMap] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const saved = window.sessionStorage.getItem("blaze8_admin_pass");
-      if (saved) {
-        setPasscode(saved);
-        setUnlocked(true);
+    if (typeof window === "undefined") return;
+    try {
+      const raw = window.sessionStorage.getItem(ADMIN_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as SavedAdminAuth;
+        if (parsed.identifier && parsed.password) {
+          setSession(parsed);
+        }
       }
+    } catch {
+      // Ignore invalid session data
     }
   }, []);
 
-  useEffect(() => {
-    if (!selectedComp) return;
-    setEditStatus(selectedComp.status === "upcoming" ? "published" : selectedComp.status);
-    setEditNotes(selectedComp.notes ?? "");
-    if (selectedComp.placements.length > 0) {
-      setEditPlacements(selectedComp.placements);
-    } else {
-      setEditPlacements([
-        {
-          place: 1,
-          studentCode: "",
-          teamId: state.teams[0]?.id ?? null,
-          grade: "A",
-          points: calculateSuggestedPoints(1, "A", selectedComp.isGroup),
-        },
-        {
-          place: 2,
-          studentCode: "",
-          teamId: state.teams[1]?.id ?? null,
-          grade: "B",
-          points: calculateSuggestedPoints(2, "B", selectedComp.isGroup),
-        },
-      ]);
-    }
-  }, [selectedCompId, state.competitions.length]);
+  const adminQuery = useQuery({
+    queryKey: ["admin-dashboard", session?.identifier],
+    queryFn: () => fetchAdminDashboardClient(session!.identifier, session!.password),
+    enabled: Boolean(session),
+    refetchInterval: 4_000,
+  });
 
-  const refreshData = async () => {
-    await queryClient.invalidateQueries({ queryKey: ["fest-data"] });
-  };
+  const selectedComp =
+    state.competitions.find((c) => c.id === selectedCompId) ?? state.competitions[0];
+
+  const adminResults = adminQuery.data?.results ?? {};
+  const judgeStatuses = adminQuery.data?.judgeStatus ?? {};
+
+  const selectedAdminResult = selectedComp ? adminResults[selectedComp.id] : undefined;
+  const selectedJudgeStatus = selectedComp ? judgeStatuses[selectedComp.id] : undefined;
+
+  useEffect(() => {
+    setNotesInput(selectedAdminResult?.notes ?? "");
+  }, [selectedComp?.id, selectedAdminResult?.notes]);
+
+  useEffect(() => {
+    setAnnouncementInput(state.announcement);
+  }, [state.announcement]);
 
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
-    setBusy(true);
+    setAuthBusy(true);
     try {
-      const res = await verifyOrganizerPasscodeClient({ passcode });
-      if (!res.ok) {
-        toast.error("Incorrect passcode. Default passcode is blaze8.");
-      } else {
-        setUnlocked(true);
-        if (typeof window !== "undefined") {
-          window.sessionStorage.setItem("blaze8_admin_pass", passcode);
-        }
-        toast.success("Organizer Result Desk unlocked");
+      const res = await portalLoginClient(emailInput, passwordInput);
+      if (!res.ok || !res.role) {
+        toast.error(res.error || "Invalid organizer email or password.");
+        return;
       }
+      if (res.role !== "admin") {
+        toast.error("Judge credentials detected — please sign in at /judge instead.");
+        return;
+      }
+      const nextSession: SavedAdminAuth = {
+        identifier: emailInput.trim(),
+        password: passwordInput.trim(),
+        displayName: res.displayName || "Chief Organizer",
+      };
+      setSession(nextSession);
+      if (typeof window !== "undefined") {
+        window.sessionStorage.setItem(ADMIN_STORAGE_KEY, JSON.stringify(nextSession));
+      }
+      setPasswordInput("");
+      toast.success("Welcome to the Chief Organizer Dashboard");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Verification failed");
+      toast.error(err instanceof Error ? err.message : "Authentication failed");
     } finally {
-      setBusy(false);
+      setAuthBusy(false);
     }
   };
 
-  const handlePublishResult = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!selectedComp) return;
-    setBusy(true);
+  const handleLogout = () => {
+    setSession(null);
+    if (typeof window !== "undefined") {
+      window.sessionStorage.removeItem(ADMIN_STORAGE_KEY);
+    }
+    toast.info("Signed out of Admin Dashboard");
+  };
+
+  const handleSaveToAdmin = async () => {
+    if (!session || !selectedComp) return;
+    setActionBusy("save");
     try {
-      const cleaned = editPlacements.filter(
-        (p) =>
-          (p.studentCode && p.studentCode.trim().length > 0) ||
-          (p.teamId && selectedComp.isGroup) ||
-          (p.customLabel && p.customLabel.trim().length > 0),
-      );
-      const res = await publishCompetitionResultClient({
-        passcode,
+      await adminSaveResultClient({
+        identifier: session.identifier,
+        password: session.password,
         competitionId: selectedComp.id,
-        status: editStatus,
-        placements: cleaned,
-        notes: editNotes.trim() || undefined,
+        notes: notesInput,
       });
-      await refreshData();
+      await queryClient.invalidateQueries({ queryKey: ["admin-dashboard"] });
       toast.success(
-        res.supabaseSynced
-          ? `Saved "${selectedComp.name}" & synced to Supabase!`
-          : `Saved "${selectedComp.name}" locally!`,
+        `"${selectedComp.name}" saved privately in Admin Dashboard (not yet visible to audience).`,
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to save result");
+      toast.error(err instanceof Error ? err.message : "Save failed");
     } finally {
-      setBusy(false);
+      setActionBusy(null);
     }
   };
 
-  const handleCreateCompetition = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!compName.trim()) return;
-    setBusy(true);
+  const handlePublishToAudience = async () => {
+    if (!session || !selectedComp) return;
+    setActionBusy("publish");
     try {
-      const parseCodes = (raw: string) =>
-        raw
-          .split(/[\s,]+/)
-          .map((s) => s.trim())
-          .filter(Boolean);
-
-      await upsertCompetitionClient({
-        passcode,
-        name: compName.trim(),
-        zone: compZone,
-        stage: compStage,
-        isGroup: compIsGroup,
-        participants: [
-          { teamId: "der-zenix", studentCodes: parseCodes(zenixCodesInput) },
-          { teamId: "der-zorvex", studentCodes: parseCodes(zorvexCodesInput) },
-        ],
+      await adminPublishResultClient({
+        identifier: session.identifier,
+        password: session.password,
+        competitionId: selectedComp.id,
+        notes: notesInput,
       });
-      setCompName("");
-      setZenixCodesInput("");
-      setZorvexCodesInput("");
-      await refreshData();
-      toast.success(`Added competition "${compName.trim()}"`);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not add competition");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSaveStudent = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!stuCode.trim() || !stuName.trim()) return;
-    setBusy(true);
-    try {
-      const parts = stuName.trim().split(/\s+/);
-      const shortName = parts[parts.length - 1] || stuName.trim();
-      await upsertStudentClient({
-        passcode,
-        code: stuCode.trim(),
-        name: stuName.trim(),
-        shortName,
-        zone: stuZone,
-        teamId: stuTeam || null,
-      });
-      setStuCode("");
-      setStuName("");
-      await refreshData();
-      toast.success(`Saved contestant #${stuCode.trim()} (${stuName.trim()})`);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to save contestant");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSaveSettings = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    try {
-      const res = await updateFestSettingsClient({
-        passcode,
-        announcement,
-        teamBonuses: state.teams.map((t) => ({
-          teamId: t.id,
-          bonusPoints: Number(bonuses[t.id] ?? 0),
-        })),
-      });
-      await refreshData();
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["admin-dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["fest-data"] }),
+      ]);
       toast.success(
-        res.supabaseSynced
-          ? "Settings & bonus points synced to Supabase!"
-          : "Settings & bonus points saved!",
+        `Published "${selectedComp.name}" LIVE! Audience screens updated automatically.`,
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to save settings");
+      toast.error(err instanceof Error ? err.message : "Publish failed");
     } finally {
-      setBusy(false);
+      setActionBusy(null);
     }
   };
 
-  const handleManualSync = async () => {
-    setBusy(true);
+  const handleSaveAnnouncement = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!session) return;
+    setActionBusy("banner");
     try {
-      const res = await syncStateToSupabaseClient({ passcode });
-      await refreshData();
-      if (res.supabaseSynced) {
-        toast.success("All fest data synced to Supabase (eeantqytjlswoshcxfen)!");
-      } else {
-        toast.error(
-          res.supabaseMessage ||
-            "Supabase table not created yet — run the SQL script below in your Supabase SQL Editor.",
-        );
-      }
+      await adminUpdateAnnouncementClient({
+        identifier: session.identifier,
+        password: session.password,
+        announcement: announcementInput,
+      });
+      await queryClient.invalidateQueries({ queryKey: ["fest-data"] });
+      toast.success("Live portal announcement updated");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Sync error");
+      toast.error(err instanceof Error ? err.message : "Failed to update banner");
     } finally {
-      setBusy(false);
+      setActionBusy(null);
     }
   };
 
-  const studentByCode = new Map(state.students.map((s) => [s.code, s]));
-
-  if (!unlocked) {
+  // ================= SECURE LOGIN SCREEN =================
+  if (!session) {
     return (
       <main
         id="main-content"
-        className="mx-auto flex min-h-[85vh] max-w-md flex-col justify-center px-5 pt-28 pb-24"
+        className="mx-auto flex min-h-[88vh] max-w-md flex-col justify-center px-5 pt-28 pb-24"
       >
-        <div className="rounded-3xl border border-border bg-card p-8 shadow-2xl">
+        <div className="rounded-3xl border border-primary/35 bg-card p-8 shadow-2xl">
           <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-primary/15 text-primary">
-            <Lock className="h-7 w-7" />
+            <ShieldCheck className="h-7 w-7" />
           </div>
-          <h1 className="font-display mt-5 text-center text-4xl uppercase">
-            Organizer Result Desk
+          <p className="mt-4 text-center text-xs font-bold uppercase tracking-widest text-primary">
+            Arts alive — Blaze 8.0
+          </p>
+          <h1 className="font-display mt-1 text-center text-4xl uppercase">
+            Organizer Command Desk
           </h1>
           <p className="mt-2 text-center text-sm text-muted-foreground">
-            Enter the organizer passcode to publish competition winners, manage Lower/Upper/Higher
-            Zone events, and sync live standings.
+            Sign in with your Chief Organizer email and password to manage call lists, review
+            dual-judge evaluations, and publish live results.
           </p>
+
           <form onSubmit={handleLogin} className="mt-6 space-y-4">
-            <input
-              type="password"
-              value={passcode}
-              onChange={(e) => setPasscode(e.target.value)}
-              placeholder="Enter passcode (default: blaze8)"
-              required
-              className="w-full rounded-2xl border border-border bg-background px-4 py-3 text-center text-base text-foreground focus:border-primary focus:outline-none"
-            />
-            <Button type="submit" disabled={busy} className="w-full rounded-full py-5 font-semibold">
-              {busy ? "Verifying..." : "Unlock Result Desk"}
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Organizer Email
+              </label>
+              <input
+                type="email"
+                required
+                autoComplete="email"
+                value={emailInput}
+                onChange={(e) => setEmailInput(e.target.value)}
+                placeholder="Naushadhkall44@gmail.com"
+                className="mt-1.5 w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm text-foreground focus:border-primary focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Password
+              </label>
+              <input
+                type="password"
+                required
+                autoComplete="current-password"
+                value={passwordInput}
+                onChange={(e) => setPasswordInput(e.target.value)}
+                placeholder="Enter organizer password"
+                className="mt-1.5 w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm text-foreground focus:border-primary focus:outline-none"
+              />
+            </div>
+
+            <Button
+              type="submit"
+              disabled={authBusy}
+              className="w-full rounded-full py-5 font-semibold"
+            >
+              {authBusy ? "Verifying Credentials..." : "Sign In to Admin Dashboard"}
             </Button>
           </form>
+
+          <p className="mt-5 text-center text-xs text-muted-foreground">
+            Judge Panel Member?{" "}
+            <Link to="/judge" className="font-semibold text-primary underline underline-offset-4">
+              Open Judge Evaluation Portal →
+            </Link>
+          </p>
         </div>
       </main>
     );
   }
 
-  const filteredComps = state.competitions.filter(
-    (c) => zoneFilter === "all" || c.zone === zoneFilter,
-  );
+  // Metrics
+  const totalComps = state.competitions.length;
+  const readyCount = Object.values(adminResults).filter(
+    (r) => r.judgeLocked && !r.published,
+  ).length;
+  const publishedCount = state.competitions.filter((c) => c.status === "published").length;
+  const standings = computeTeamStandings(state);
+  const studentByCode = new Map(state.students.map((s) => [s.code, s]));
+  const teamById = new Map(state.teams.map((t) => [t.id, t]));
 
-  // Registered students for currently selected competition
-  const registeredCodesForSelected = new Set(
-    selectedComp?.participants.flatMap((p) => p.studentCodes) ?? [],
-  );
-  const registeredStudents = state.students.filter((s) => registeredCodesForSelected.has(s.code));
-  const otherStudents = state.students.filter((s) => !registeredCodesForSelected.has(s.code));
+  const filteredComps = state.competitions.filter((c) => {
+    if (zoneFilter !== "all" && c.zone !== zoneFilter) return false;
+    if (!searchQuery.trim()) return true;
+    return c.name.toLowerCase().includes(searchQuery.toLowerCase());
+  });
+
+  const callListRows = selectedComp
+    ? buildCallListRows(selectedComp, state.students, state.teams)
+    : [];
 
   return (
-    <main id="main-content" className="mx-auto max-w-[1650px] px-5 pt-32 pb-28 md:px-8">
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-widest text-primary">
-            Live Control Center · Arts alive Blaze 8.0
-          </p>
-          <h1 className="font-display mt-1 text-5xl uppercase md:text-7xl">Result Desk</h1>
+    <main id="main-content" className="mx-auto max-w-[1700px] px-5 pt-32 pb-28 md:px-8">
+      {/* Executive Command Header (hidden on print) */}
+      <div className="no-print rounded-3xl border border-primary/25 bg-card p-6 sm:p-7 shadow-xl">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-300">
+                <Radio className="h-3.5 w-3.5 animate-pulse" />
+                {supabaseConnected ? "Realtime Broadcast Active" : "Connecting Realtime..."}
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
+                <Lock className="h-3 w-3 text-primary" /> Programme & Judge Scores Tamper-Locked
+              </span>
+            </div>
+            <h1 className="font-display mt-2 text-4xl uppercase sm:text-5xl">
+              Chief Organizer Dashboard
+            </h1>
+            <p className="text-xs text-muted-foreground">
+              Signed in as <strong>{session.identifier}</strong> · {festMeta.fullTitle}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Link
+              to="/judge"
+              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background/60 px-4 py-2 text-xs font-semibold text-foreground hover:border-primary"
+            >
+              <Scale className="h-3.5 w-3.5 text-primary" /> Judge Portal
+            </Link>
+            <Button variant="outline" size="sm" className="rounded-full" onClick={handleLogout}>
+              <LogOut className="mr-1.5 h-3.5 w-3.5" /> Sign Out
+            </Button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <span
-            className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold ${
-              supabaseConnected
-                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                : "border-amber-500/40 bg-amber-500/15 text-amber-200"
-            }`}
-          >
-            <Database className="h-3.5 w-3.5" />
-            {supabaseConnected ? "Supabase Live" : "Local Store Active (Supabase Setup Pending)"}
-          </span>
+        {/* KPI Cards */}
+        <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-2xl border border-border bg-background/55 p-4">
+            <span className="text-xs uppercase tracking-wider text-muted-foreground">
+              Total Events
+            </span>
+            <p className="font-display mt-1 text-3xl text-foreground">{totalComps}</p>
+            <span className="text-xs text-muted-foreground">Across 4 Fest Arenas</span>
+          </div>
+
+          <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4">
+            <span className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+              Ready in Admin (Unpublished)
+            </span>
+            <p className="font-display mt-1 text-3xl text-amber-200">{readyCount}</p>
+            <span className="text-xs text-amber-200/80">Both judges evaluated & saved</span>
+          </div>
+
+          <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4">
+            <span className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
+              Published Live
+            </span>
+            <p className="font-display mt-1 text-3xl text-emerald-300">{publishedCount}</p>
+            <span className="text-xs text-emerald-200/80">Instantaneously visible to audience</span>
+          </div>
+
+          <div className="rounded-2xl border border-border bg-background/55 p-4">
+            <span className="text-xs uppercase tracking-wider text-muted-foreground">
+              Live House Standings
+            </span>
+            <div className="mt-1.5 flex items-baseline justify-between gap-2">
+              {standings.map((s) => (
+                <div key={s.team.id}>
+                  <span className="block text-[11px] font-bold text-muted-foreground">
+                    {s.team.shortName}
+                  </span>
+                  <span className="font-display text-2xl text-primary">{s.totalPoints} pts</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div className="mt-6 flex flex-wrap gap-2 border-t border-border pt-5">
           <Button
-            variant="outline"
-            size="sm"
             className="rounded-full"
-            onClick={() => {
-              if (typeof window !== "undefined") {
-                window.sessionStorage.removeItem("blaze8_admin_pass");
-              }
-              setUnlocked(false);
-            }}
+            variant={activeTab === "results" ? "default" : "outline"}
+            onClick={() => setActiveTab("results")}
           >
-            Lock Desk
+            <Trophy className="mr-1.5 h-4 w-4" /> Results & Live Publishing
+          </Button>
+          <Button
+            className="rounded-full"
+            variant={activeTab === "call-list" ? "default" : "outline"}
+            onClick={() => setActiveTab("call-list")}
+          >
+            <ClipboardList className="mr-1.5 h-4 w-4" /> Competition Call Lists & Print
+          </Button>
+          <Button
+            className="rounded-full"
+            variant={activeTab === "overview" ? "default" : "outline"}
+            onClick={() => setActiveTab("overview")}
+          >
+            <Users className="mr-1.5 h-4 w-4" /> Roster (34) & Announcement
           </Button>
         </div>
       </div>
 
-      {/* Tabs */}
-      <div className="mt-8 flex flex-wrap gap-2 border-b border-border pb-4">
-        {(
-          [
-            { id: "results", label: "1. Publish Results" },
-            { id: "events", label: `2. Competitions (${state.competitions.length})` },
-            { id: "students", label: `3. Contestants (${state.students.length})` },
-            { id: "settings", label: "4. Bonus & Supabase Sync" },
-          ] as const
-        ).map((tab) => (
-          <Button
-            key={tab.id}
-            className="rounded-full"
-            variant={activeTab === tab.id ? "default" : "outline"}
-            onClick={() => setActiveTab(tab.id)}
-          >
-            {tab.label}
-          </Button>
-        ))}
-      </div>
-
-      {/* ================= TAB 1: PUBLISH RESULTS ================= */}
-      {activeTab === "results" && (
+      {/* ================= SHARED SIDEBAR + ACTIVE WORKSPACE ================= */}
+      {activeTab !== "overview" && (
         <div className="mt-8 grid gap-8 lg:grid-cols-[380px_1fr]">
-          {/* Event Picker Sidebar */}
-          <div className="rounded-3xl border border-border bg-card p-5">
+          {/* Competition Selector Sidebar (hidden on print) */}
+          <aside className="no-print rounded-3xl border border-border bg-card p-5">
             <h2 className="font-display text-2xl uppercase">Select Competition</h2>
+
+            <div className="relative mt-3">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search 28 competitions..."
+                className="w-full rounded-full border border-border bg-background py-2 pl-9 pr-3 text-xs text-foreground focus:border-primary focus:outline-none"
+              />
+            </div>
+
             <div className="mt-3 flex flex-wrap gap-1.5">
-              {(["all", "higher", "upper", "general", "lower"] as const).map((z) => (
+              {(["all", "higher", "upper", "lower", "general"] as const).map((z) => (
                 <button
                   key={z}
                   type="button"
                   onClick={() => setZoneFilter(z)}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold capitalize ${
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold capitalize ${
                     zoneFilter === z
                       ? "bg-primary text-primary-foreground"
                       : "border border-border text-muted-foreground hover:text-foreground"
@@ -436,9 +492,15 @@ function AdminDesk() {
               ))}
             </div>
 
-            <div className="mt-4 max-h-[540px] space-y-2 overflow-y-auto pr-1">
+            <div className="mt-4 max-h-[580px] space-y-2 overflow-y-auto pr-1">
               {filteredComps.map((c) => {
-                const active = c.id === selectedCompId;
+                const ar = adminResults[c.id];
+                const js = judgeStatuses[c.id];
+                const jCount = (js?.judge1Submitted ? 1 : 0) + (js?.judge2Submitted ? 1 : 0);
+                const isPublished = c.status === "published" || Boolean(ar?.published);
+                const isReady = Boolean(ar?.judgeLocked) && !isPublished;
+                const active = selectedComp?.id === c.id;
+
                 return (
                   <button
                     key={c.id}
@@ -447,672 +509,481 @@ function AdminDesk() {
                     className={`flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-left text-sm transition-colors ${
                       active
                         ? "border-primary bg-primary/15 text-foreground"
-                        : "border-border bg-background/50 text-foreground/85 hover:border-primary/50"
+                        : "border-border bg-background/50 text-foreground/85 hover:border-primary/40"
                     }`}
                   >
-                    <div>
-                      <p className="font-semibold">{c.name}</p>
+                    <div className="min-w-0 pr-2">
+                      <p className="truncate font-semibold">{c.name}</p>
                       <span className="text-xs text-muted-foreground">
                         {getZoneLabel(c.zone)} · {c.stage === "stage" ? "Stage" : "Off-Stage"}
                       </span>
                     </div>
-                    {c.status === "published" ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+
+                    {isPublished ? (
+                      <span className="shrink-0 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-400">
+                        Live ✓
+                      </span>
+                    ) : isReady ? (
+                      <span className="shrink-0 rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-300">
+                        Ready
+                      </span>
                     ) : (
-                      <span className="text-[11px] capitalize text-muted-foreground">
-                        {c.status}
+                      <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground">
+                        {jCount}/2 Judges
                       </span>
                     )}
                   </button>
                 );
               })}
             </div>
-          </div>
+          </aside>
 
-          {/* Result Podium Form */}
-          <div className="rounded-3xl border border-border bg-card p-6 sm:p-8">
-            {!selectedComp ? (
-              <p className="text-muted-foreground">Select a competition on the left to begin.</p>
-            ) : (
-              <form onSubmit={handlePublishResult} className="space-y-6">
-                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
-                  <div>
-                    <span className="rounded-full bg-primary/15 px-3 py-1 text-xs font-semibold text-primary">
-                      {getZoneLabel(selectedComp.zone)} ·{" "}
-                      {selectedComp.isGroup ? "Group Event" : "Individual Event"}
-                    </span>
-                    <h2 className="font-display mt-2 text-4xl uppercase">{selectedComp.name}</h2>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs uppercase tracking-wider text-muted-foreground">
-                      Result Status
-                    </label>
-                    <select
-                      value={editStatus}
-                      onChange={(e) =>
-                        setEditStatus(e.target.value as "upcoming" | "ongoing" | "published")
-                      }
-                      className="mt-1 rounded-xl border border-border bg-background px-3.5 py-2 text-sm font-semibold text-foreground"
-                    >
-                      <option value="published">Published (Live on Site)</option>
-                      <option value="ongoing">Ongoing (In Progress)</option>
-                      <option value="upcoming">Upcoming (Hidden Podium)</option>
-                    </select>
-                  </div>
-                </div>
-
-                {/* Placements List */}
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-primary">
-                      <Trophy className="h-4 w-4" /> Winners & Points
-                    </h3>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="rounded-full"
-                      onClick={() =>
-                        setEditPlacements((prev) => [
-                          ...prev,
-                          {
-                            place: 3,
-                            studentCode: "",
-                            teamId: state.teams[0]?.id ?? null,
-                            grade: "B",
-                            points: calculateSuggestedPoints(3, "B", selectedComp.isGroup),
-                          },
-                        ])
-                      }
-                    >
-                      <Plus className="mr-1 h-3.5 w-3.5" /> Add Placement Row
-                    </Button>
-                  </div>
-
-                  {editPlacements.map((row, idx) => (
-                    <div
-                      key={idx}
-                      className="grid gap-3 rounded-2xl border border-border bg-background/55 p-4 sm:grid-cols-12 sm:items-end"
-                    >
-                      {/* Place */}
-                      <div className="sm:col-span-2">
-                        <label className="block text-xs text-muted-foreground">Place</label>
-                        <select
-                          value={row.place}
-                          onChange={(e) => {
-                            const place = Number(e.target.value) as 1 | 2 | 3;
-                            setEditPlacements((prev) =>
-                              prev.map((p, i) =>
-                                i === idx
-                                  ? {
-                                      ...p,
-                                      place,
-                                      points: calculateSuggestedPoints(
-                                        place,
-                                        p.grade,
-                                        selectedComp.isGroup,
-                                      ),
-                                    }
-                                  : p,
-                              ),
-                            );
-                          }}
-                          className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-sm font-semibold"
-                        >
-                          <option value={1}>🥇 1st</option>
-                          <option value={2}>🥈 2nd</option>
-                          <option value={3}>🥉 3rd</option>
-                        </select>
-                      </div>
-
-                      {/* Winner (Student or Group) */}
-                      {selectedComp.isGroup ? (
-                        <>
-                          <div className="sm:col-span-3">
-                            <label className="block text-xs text-muted-foreground">
-                              Winning House
-                            </label>
-                            <select
-                              value={row.teamId ?? ""}
-                              onChange={(e) => {
-                                const teamId = e.target.value || null;
-                                const teamGroup = selectedComp.participants.find(
-                                  (pg) => pg.teamId === teamId,
-                                );
-                                setEditPlacements((prev) =>
-                                  prev.map((p, i) =>
-                                    i === idx
-                                      ? {
-                                          ...p,
-                                          teamId,
-                                          studentCodes: teamGroup?.studentCodes,
-                                        }
-                                      : p,
-                                  ),
-                                );
-                              }}
-                              className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-sm"
-                            >
-                              <option value="">Select House...</option>
-                              {state.teams.map((t) => (
-                                <option key={t.id} value={t.id}>
-                                  {t.name}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          <div className="sm:col-span-3">
-                            <label className="block text-xs text-muted-foreground">
-                              Group Label (optional)
-                            </label>
-                            <input
-                              type="text"
-                              value={row.customLabel ?? ""}
-                              onChange={(e) =>
-                                setEditPlacements((prev) =>
-                                  prev.map((p, i) =>
-                                    i === idx ? { ...p, customLabel: e.target.value } : p,
-                                  ),
-                                )
-                              }
-                              placeholder="e.g. DER ZENIX (Group A)"
-                              className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-sm"
-                            />
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <div className="sm:col-span-4">
-                            <label className="block text-xs text-muted-foreground">
-                              Contestant
-                            </label>
-                            <select
-                              value={row.studentCode ?? ""}
-                              onChange={(e) => {
-                                const code = e.target.value;
-                                const st = studentByCode.get(code);
-                                setEditPlacements((prev) =>
-                                  prev.map((p, i) =>
-                                    i === idx
-                                      ? {
-                                          ...p,
-                                          studentCode: code,
-                                          teamId: st?.teamId ?? p.teamId,
-                                        }
-                                      : p,
-                                  ),
-                                );
-                              }}
-                              className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-sm"
-                            >
-                              <option value="">Select student...</option>
-                              {registeredStudents.length > 0 && (
-                                <optgroup label="Registered in this Event">
-                                  {registeredStudents.map((s) => (
-                                    <option key={s.code} value={s.code}>
-                                      #{s.code} — {s.name}
-                                    </option>
-                                  ))}
-                                </optgroup>
-                              )}
-                              <optgroup label="All Contestants">
-                                {otherStudents.map((s) => (
-                                  <option key={s.code} value={s.code}>
-                                    #{s.code} — {s.name}
-                                  </option>
-                                ))}
-                              </optgroup>
-                            </select>
-                          </div>
-
-                          <div className="sm:col-span-2">
-                            <label className="block text-xs text-muted-foreground">House</label>
-                            <select
-                              value={row.teamId ?? ""}
-                              onChange={(e) =>
-                                setEditPlacements((prev) =>
-                                  prev.map((p, i) =>
-                                    i === idx ? { ...p, teamId: e.target.value || null } : p,
-                                  ),
-                                )
-                              }
-                              className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-sm"
-                            >
-                              <option value="">No House</option>
-                              {state.teams.map((t) => (
-                                <option key={t.id} value={t.id}>
-                                  {t.shortName}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        </>
-                      )}
-
-                      {/* Grade */}
-                      <div className="sm:col-span-2">
-                        <label className="block text-xs text-muted-foreground">Grade</label>
-                        <select
-                          value={row.grade}
-                          onChange={(e) => {
-                            const grade = e.target.value as GradeId;
-                            setEditPlacements((prev) =>
-                              prev.map((p, i) =>
-                                i === idx
-                                  ? {
-                                      ...p,
-                                      grade,
-                                      points: calculateSuggestedPoints(
-                                        p.place,
-                                        grade,
-                                        selectedComp.isGroup,
-                                      ),
-                                    }
-                                  : p,
-                              ),
-                            );
-                          }}
-                          className="mt-1 w-full rounded-xl border border-border bg-card px-2.5 py-2 text-sm"
-                        >
-                          <option value="A+">A+</option>
-                          <option value="A">A</option>
-                          <option value="B">B</option>
-                          <option value="C">C</option>
-                          <option value="none">No Grade</option>
-                        </select>
-                      </div>
-
-                      {/* Points + Delete */}
-                      <div className="flex items-end gap-2 sm:col-span-2">
-                        <div className="flex-1">
-                          <label className="block text-xs text-muted-foreground">Points</label>
-                          <input
-                            type="number"
-                            min={0}
-                            max={200}
-                            value={row.points}
-                            onChange={(e) =>
-                              setEditPlacements((prev) =>
-                                prev.map((p, i) =>
-                                  i === idx ? { ...p, points: Number(e.target.value) } : p,
-                                ),
-                              )
-                            }
-                            className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-sm font-bold text-primary"
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setEditPlacements((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                          aria-label="Remove row"
-                          className="rounded-xl border border-border p-2.5 text-muted-foreground hover:border-destructive hover:text-destructive"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
+          {/* ================= TAB 1: RESULTS & LIVE PUBLISHING ================= */}
+          {activeTab === "results" && selectedComp && (
+            <section className="rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xl">
+              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
                 <div>
-                  <label className="block text-xs uppercase tracking-wider text-muted-foreground">
-                    Judge Note / Remark (optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={editNotes}
-                    onChange={(e) => setEditNotes(e.target.value)}
-                    placeholder="Optional remark shown below the result card..."
-                    className="mt-1.5 w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm"
-                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-full bg-primary/15 px-3 py-1 text-xs font-semibold text-primary">
+                      {getZoneLabel(selectedComp.zone)}
+                    </span>
+                    <span className="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
+                      {selectedComp.stage === "stage" ? "Stage Program" : "Off-Stage"}
+                    </span>
+                    <span className="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
+                      {selectedComp.isGroup ? "Group Ensemble" : "Individual"}
+                    </span>
+                  </div>
+                  <h2 className="font-display mt-3 text-4xl uppercase sm:text-5xl">
+                    {selectedComp.name}
+                  </h2>
                 </div>
 
                 <Button
-                  type="submit"
-                  disabled={busy}
-                  className="rounded-full px-8 py-5 text-sm font-semibold"
+                  type="button"
+                  variant="outline"
+                  className="rounded-full"
+                  onClick={() => setActiveTab("call-list")}
                 >
-                  <Save className="mr-2 h-4 w-4" />
-                  {busy ? "Publishing..." : `Save & Publish ${selectedComp.name}`}
+                  <ClipboardList className="mr-1.5 h-4 w-4 text-primary" /> Open Call List & Print
                 </Button>
-              </form>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ================= TAB 2: MANAGE COMPETITIONS ================= */}
-      {activeTab === "events" && (
-        <div className="mt-8 grid gap-8 lg:grid-cols-[440px_1fr]">
-          <form
-            onSubmit={handleCreateCompetition}
-            className="h-fit space-y-4 rounded-3xl border border-border bg-card p-6"
-          >
-            <h2 className="font-display text-3xl uppercase">Add Competition</h2>
-            <p className="text-xs text-muted-foreground">
-              Add Lower Zone (201–217), spot events, or additional stage/off-stage items.
-            </p>
-
-            <div>
-              <label className="block text-xs text-muted-foreground">Competition Name</label>
-              <input
-                type="text"
-                required
-                value={compName}
-                onChange={(e) => setCompName(e.target.value)}
-                placeholder="e.g. Coloring / Story Telling / Elocution"
-                className="mt-1 w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs text-muted-foreground">Zone</label>
-                <select
-                  value={compZone}
-                  onChange={(e) => setCompZone(e.target.value as ZoneId)}
-                  className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm"
-                >
-                  {ZONES.map((z) => (
-                    <option key={z.id} value={z.id}>
-                      {z.name}
-                    </option>
-                  ))}
-                </select>
               </div>
-              <div>
-                <label className="block text-xs text-muted-foreground">Program Type</label>
-                <select
-                  value={compStage}
-                  onChange={(e) => setCompStage(e.target.value as ProgramStage)}
-                  className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm"
-                >
-                  <option value="off-stage">Off-Stage</option>
-                  <option value="stage">Stage Program</option>
-                </select>
-              </div>
-            </div>
 
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={compIsGroup}
-                onChange={(e) => setCompIsGroup(e.target.checked)}
-                className="h-4 w-4 accent-primary"
-              />
-              Group / Team Ensemble Event
-            </label>
-
-            <div>
-              <label className="block text-xs text-muted-foreground">
-                DER ZENIX Chest Codes (comma or space separated, optional)
-              </label>
-              <input
-                type="text"
-                value={zenixCodesInput}
-                onChange={(e) => setZenixCodesInput(e.target.value)}
-                placeholder="e.g. 201, 204, 207"
-                className="mt-1 w-full rounded-xl border border-border bg-background px-3.5 py-2 text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs text-muted-foreground">
-                DER ZORVEX Chest Codes (comma or space separated, optional)
-              </label>
-              <input
-                type="text"
-                value={zorvexCodesInput}
-                onChange={(e) => setZorvexCodesInput(e.target.value)}
-                placeholder="e.g. 202, 205, 208"
-                className="mt-1 w-full rounded-xl border border-border bg-background px-3.5 py-2 text-sm"
-              />
-            </div>
-
-            <Button type="submit" disabled={busy} className="w-full rounded-full py-5">
-              <Plus className="mr-1.5 h-4 w-4" /> Add Competition
-            </Button>
-          </form>
-
-          <div className="rounded-3xl border border-border bg-card p-6">
-            <h2 className="font-display text-3xl uppercase">
-              All Competitions ({state.competitions.length})
-            </h2>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              {state.competitions.map((c) => (
+              {/* Dual Judge Live Status */}
+              <div className="mt-6 grid gap-4 sm:grid-cols-2">
                 <div
-                  key={c.id}
-                  className="flex items-center justify-between rounded-2xl border border-border bg-background/50 px-4 py-3"
+                  className={`rounded-2xl border p-4 ${
+                    selectedJudgeStatus?.judge1Submitted
+                      ? "border-emerald-500/35 bg-emerald-500/10"
+                      : "border-border bg-background/50"
+                  }`}
                 >
-                  <div>
-                    <p className="font-semibold">{c.name}</p>
-                    <span className="text-xs text-muted-foreground">
-                      {getZoneLabel(c.zone)} · {c.stage} · {c.status}
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-primary">
+                      Judge Panel 01
                     </span>
+                    {selectedJudgeStatus?.judge1Submitted ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400">
+                        <CheckCircle2 className="h-4 w-4" /> Locked ✓
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                        <Clock className="h-3.5 w-3.5" /> Awaiting Marks
+                      </span>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (!window.confirm(`Delete "${c.name}"?`)) return;
-                      await deleteCompetitionClient({ passcode, competitionId: c.id });
-                      await refreshData();
-                      toast.success(`Removed ${c.name}`);
-                    }}
-                    className="rounded-lg p-2 text-muted-foreground hover:text-destructive"
-                    title="Delete competition"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {selectedJudgeStatus?.judge1At
+                      ? `Submitted ${new Date(selectedJudgeStatus.judge1At).toLocaleTimeString()}`
+                      : "Judge 1 has not submitted scores for this competition yet."}
+                  </p>
                 </div>
-              ))}
-            </div>
-          </div>
+
+                <div
+                  className={`rounded-2xl border p-4 ${
+                    selectedJudgeStatus?.judge2Submitted
+                      ? "border-emerald-500/35 bg-emerald-500/10"
+                      : "border-border bg-background/50"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-primary">
+                      Judge Panel 02
+                    </span>
+                    {selectedJudgeStatus?.judge2Submitted ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400">
+                        <CheckCircle2 className="h-4 w-4" /> Locked ✓
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                        <Clock className="h-3.5 w-3.5" /> Awaiting Marks
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {selectedJudgeStatus?.judge2At
+                      ? `Submitted ${new Date(selectedJudgeStatus.judge2At).toLocaleTimeString()}`
+                      : "Judge 2 has not submitted scores for this competition yet."}
+                  </p>
+                </div>
+              </div>
+
+              {/* Auto-Nominated Podium & Score Sheet */}
+              {!selectedAdminResult?.judgeLocked ? (
+                <div className="mt-8 rounded-3xl border border-dashed border-border bg-background/40 p-10 text-center">
+                  <Scale className="mx-auto h-10 w-10 text-primary/70" />
+                  <h3 className="font-display mt-4 text-3xl uppercase">
+                    Waiting for Dual-Judge Completion
+                  </h3>
+                  <p className="mx-auto mt-2 max-w-lg text-sm text-muted-foreground">
+                    As soon as both <strong>Judge 1</strong> and <strong>Judge 2</strong> submit
+                    their marks out of 10 in the{" "}
+                    <Link to="/judge" className="text-primary underline underline-offset-4">
+                      Judge Evaluation Portal
+                    </Link>
+                    , our automation engine averages their marks, nominates{" "}
+                    <strong>1st (10 pts), 2nd (7 pts), and 3rd (4 pts)</strong>, and saves the
+                    final locked podium right here automatically.
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-8 space-y-6">
+                  {/* Locked Podium Banner */}
+                  <div className="rounded-3xl border border-primary/35 bg-primary/10 p-6">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Lock className="h-4 w-4 text-primary" />
+                        <h3 className="text-xs font-bold uppercase tracking-widest text-primary">
+                          Auto-Nominated Final Winners (Read-Only · Judge Verified)
+                        </h3>
+                      </div>
+                      <span className="rounded-full bg-background/70 px-3 py-1 text-xs font-semibold text-foreground">
+                        {selectedAdminResult.published || selectedComp.status === "published"
+                          ? "🟢 Published Live to Audience"
+                          : selectedAdminResult.savedInAdmin
+                            ? "🟡 Saved in Admin (Hidden from Audience)"
+                            : "Ready"}
+                      </span>
+                    </div>
+
+                    <div className="mt-4 grid gap-3 md:grid-cols-3">
+                      {selectedAdminResult.placements.map((win, idx) => {
+                        const stu = win.studentCode
+                          ? studentByCode.get(win.studentCode)
+                          : undefined;
+                        const tm = win.teamId ? teamById.get(win.teamId) : undefined;
+                        const medal =
+                          win.place === 1 ? "🥇 1st" : win.place === 2 ? "🥈 2nd" : "🥉 3rd";
+
+                        return (
+                          <div
+                            key={idx}
+                            className="rounded-2xl border border-border bg-card p-4 shadow-md"
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="font-display text-lg text-primary">{medal}</span>
+                              <span className="rounded-full bg-primary/20 px-2.5 py-0.5 font-display text-base text-primary">
+                                +{win.points} pts
+                              </span>
+                            </div>
+                            <p className="mt-2 font-bold text-foreground">
+                              {win.customLabel ||
+                                (stu ? `${stu.name} (#${stu.code})` : tm?.name || "Winner")}
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              {tm?.name ?? ""}
+                              {typeof win.avgMark === "number"
+                                ? ` · Avg ${win.avgMark}/10 (J1: ${win.j1Mark}, J2: ${win.j2Mark})`
+                                : ""}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Full Averaged Score Breakdown Table */}
+                  <div className="overflow-hidden rounded-2xl border border-border bg-background/50">
+                    <div className="border-b border-border px-5 py-3">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                        Complete Dual-Judge Score Sheet (Out of 10)
+                      </h3>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-sm">
+                        <thead className="border-b border-border bg-card/70 text-xs uppercase text-muted-foreground">
+                          <tr>
+                            <th className="px-4 py-3">Rank</th>
+                            <th className="px-4 py-3">Contestant / Entry</th>
+                            <th className="px-4 py-3 text-right">Judge 1</th>
+                            <th className="px-4 py-3 text-right">Judge 2</th>
+                            <th className="px-4 py-3 text-right">Total (/20)</th>
+                            <th className="px-4 py-3 text-right">Average (/10)</th>
+                            <th className="px-4 py-3 text-right">Fest Points</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border/60">
+                          {selectedAdminResult.breakdown.map((row) => (
+                            <tr key={row.entryKey}>
+                              <td className="px-4 py-3 font-mono font-bold text-primary">
+                                {row.rank <= 3 ? `#${row.rank}` : row.rank < 999 ? `#${row.rank}` : "—"}
+                              </td>
+                              <td className="px-4 py-3 font-medium">
+                                {row.studentCode ? `#${row.studentCode} — ` : ""}
+                                {row.label}
+                              </td>
+                              <td className="px-4 py-3 text-right font-mono">{row.j1Mark}</td>
+                              <td className="px-4 py-3 text-right font-mono">{row.j2Mark}</td>
+                              <td className="px-4 py-3 text-right font-mono">{row.totalMark}</td>
+                              <td className="px-4 py-3 text-right font-mono font-bold text-primary">
+                                {row.avgMark}
+                              </td>
+                              <td className="px-4 py-3 text-right font-display text-base text-emerald-400">
+                                {row.points > 0 ? `+${row.points}` : "0"}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* Optional Public Announcement Note + Separate Save vs Publish Buttons */}
+                  <div className="rounded-2xl border border-border bg-background/50 p-5">
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      Optional Result Remark (shown on public result card when published)
+                    </label>
+                    <input
+                      type="text"
+                      value={notesInput}
+                      onChange={(e) => setNotesInput(e.target.value)}
+                      placeholder="e.g. Congratulations to all finalists!"
+                      className="mt-2 w-full rounded-xl border border-border bg-card px-4 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none"
+                    />
+
+                    <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
+                      <p className="max-w-md text-xs text-muted-foreground">
+                        <strong>Save in Admin</strong> stores your verification privately in this
+                        dashboard. <strong>Publish Live to Audience</strong> pushes the podium to
+                        all audience phones & screens instantaneously with zero refresh needed.
+                      </p>
+
+                      <div className="flex flex-wrap items-center gap-3">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={actionBusy !== null}
+                          onClick={handleSaveToAdmin}
+                          className="rounded-full px-6 py-5 font-semibold"
+                        >
+                          <Save className="mr-2 h-4 w-4" />
+                          {actionBusy === "save" ? "Saving..." : "Save in Admin"}
+                        </Button>
+
+                        <Button
+                          type="button"
+                          disabled={actionBusy !== null}
+                          onClick={handlePublishToAudience}
+                          className="rounded-full px-7 py-5 font-bold shadow-lg"
+                        >
+                          <Send className="mr-2 h-4 w-4" />
+                          {actionBusy === "publish"
+                            ? "Broadcasting Live..."
+                            : selectedAdminResult.published || selectedComp.status === "published"
+                              ? "Re-Broadcast Live to Audience"
+                              : "Publish Live to Audience"}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* ================= TAB 2: COMPETITION CALL LIST & PRINT SHEET ================= */}
+          {activeTab === "call-list" && selectedComp && (
+            <section className="print-call-sheet rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xl">
+              {/* Action bar (hidden when printing) */}
+              <div className="no-print mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-border pb-5">
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-widest text-primary">
+                    Stage Manager Participant Gathering Sheet
+                  </span>
+                  <h2 className="font-display mt-1 text-3xl uppercase sm:text-4xl">
+                    {selectedComp.name} — Call List
+                  </h2>
+                </div>
+
+                <Button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="rounded-full px-6 py-5 font-bold shadow-lg"
+                >
+                  <Printer className="mr-2 h-4 w-4" /> Print Call List
+                </Button>
+              </div>
+
+              {/* Printable Sheet Header */}
+              <div className="border-b-2 border-border pb-4">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-widest text-primary">
+                      {festMeta.fullTitle} · {festMeta.venue}
+                    </p>
+                    <h3 className="font-display mt-1 text-3xl uppercase">
+                      Official Participant Call List — {selectedComp.name}
+                    </h3>
+                  </div>
+                  <div className="text-right text-xs text-muted-foreground">
+                    <p className="font-semibold text-foreground">
+                      Zone: {getZoneLabel(selectedComp.zone)}
+                    </p>
+                    <p>
+                      Category: {selectedComp.stage === "stage" ? "Stage Program" : "Off-Stage"} (
+                      {selectedComp.isGroup ? "Group" : "Individual"})
+                    </p>
+                    <p>Total Listed Contestants: {callListRows.length}</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Call List Table */}
+              {callListRows.length === 0 ? (
+                <div className="mt-6 rounded-2xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+                  This is an open House team competition ({state.teams.map((t) => t.name).join(" vs ")}
+                  ) with representatives reporting directly by house.
+                </div>
+              ) : (
+                <div className="mt-6 overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-sm">
+                    <thead>
+                      <tr className="border-b-2 border-border text-xs uppercase tracking-wider text-muted-foreground">
+                        <th className="py-3 pr-3">Sl.</th>
+                        <th className="px-3 py-3">Chest No.</th>
+                        <th className="px-3 py-3">Contestant Name</th>
+                        <th className="px-3 py-3">Team / House</th>
+                        <th className="px-3 py-3 text-center">Reported</th>
+                        <th className="py-3 pl-3">Signature / Remarks</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {callListRows.map((row) => {
+                        const checkKey = `${selectedComp.id}:${row.chestCode}:${row.groupLabel ?? ""}`;
+                        const isPresent = Boolean(presentMap[checkKey]);
+                        return (
+                          <tr key={checkKey} className="hover:bg-background/40">
+                            <td className="py-3.5 pr-3 font-mono text-xs text-muted-foreground">
+                              {row.slNo}
+                            </td>
+                            <td className="px-3 py-3.5">
+                              <span className="rounded-lg border border-primary/40 bg-primary/10 px-2.5 py-1 font-mono text-sm font-bold text-primary">
+                                #{row.chestCode}
+                              </span>
+                            </td>
+                            <td className="px-3 py-3.5 font-semibold text-foreground">
+                              {row.studentName}
+                            </td>
+                            <td className="px-3 py-3.5">
+                              <span className="font-semibold">{row.teamName}</span>
+                              {row.groupLabel && (
+                                <span className="ml-1.5 text-xs text-muted-foreground">
+                                  ({row.groupLabel})
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-3.5 text-center">
+                              <input
+                                type="checkbox"
+                                checked={isPresent}
+                                onChange={(e) =>
+                                  setPresentMap((prev) => ({
+                                    ...prev,
+                                    [checkKey]: e.target.checked,
+                                  }))
+                                }
+                                aria-label={`Mark ${row.studentName} reported`}
+                                className="h-4 w-4 accent-primary"
+                              />
+                            </td>
+                            <td className="py-3.5 pl-3 text-xs text-muted-foreground">
+                              ________________________
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div className="mt-8 flex justify-between border-t border-border pt-6 text-xs text-muted-foreground">
+                <span>Stage Coordinator Signature: ______________________</span>
+                <span>{festMeta.dates}</span>
+              </div>
+            </section>
+          )}
         </div>
       )}
 
-      {/* ================= TAB 3: MANAGE CONTESTANTS ================= */}
-      {activeTab === "students" && (
-        <div className="mt-8 grid gap-8 lg:grid-cols-[420px_1fr]">
+      {/* ================= TAB 3: ROSTER & ANNOUNCEMENT ================= */}
+      {activeTab === "overview" && (
+        <div className="no-print mt-8 grid gap-8 lg:grid-cols-[420px_1fr]">
           <form
-            onSubmit={handleSaveStudent}
-            className="h-fit space-y-4 rounded-3xl border border-border bg-card p-6"
+            onSubmit={handleSaveAnnouncement}
+            className="h-fit space-y-4 rounded-3xl border border-border bg-card p-6 shadow-xl"
           >
-            <h2 className="font-display text-3xl uppercase">Add / Update Student</h2>
+            <h2 className="font-display text-3xl uppercase">Live Portal Banner</h2>
             <p className="text-xs text-muted-foreground">
-              Enter an existing Chest No. (e.g. 201 or 304) to assign their House, or add a new
-              contestant.
+              Broadcast an announcement across all student and audience screens instantaneously.
             </p>
-
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs text-muted-foreground">Chest No.</label>
-                <input
-                  type="text"
-                  required
-                  value={stuCode}
-                  onChange={(e) => setStuCode(e.target.value)}
-                  placeholder="201"
-                  className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm font-mono"
-                />
-              </div>
-              <div className="col-span-2">
-                <label className="block text-xs text-muted-foreground">Full Name</label>
-                <input
-                  type="text"
-                  required
-                  value={stuName}
-                  onChange={(e) => setStuName(e.target.value)}
-                  placeholder="Student Name"
-                  className="mt-1 w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs text-muted-foreground">Zone</label>
-                <select
-                  value={stuZone}
-                  onChange={(e) => setStuZone(e.target.value as "higher" | "upper" | "lower")}
-                  className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm"
-                >
-                  <option value="lower">Lower Zone</option>
-                  <option value="upper">Upper Zone</option>
-                  <option value="higher">Higher Zone</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs text-muted-foreground">House</label>
-                <select
-                  value={stuTeam}
-                  onChange={(e) => setStuTeam(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm"
-                >
-                  <option value="">Unassigned</option>
-                  {state.teams.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <Button type="submit" disabled={busy} className="w-full rounded-full py-5">
-              <UserPlus className="mr-1.5 h-4 w-4" /> Save Contestant
+            <textarea
+              rows={3}
+              value={announcementInput}
+              onChange={(e) => setAnnouncementInput(e.target.value)}
+              className="w-full rounded-2xl border border-border bg-background p-3.5 text-sm text-foreground focus:border-primary focus:outline-none"
+            />
+            <Button
+              type="submit"
+              disabled={actionBusy !== null}
+              className="w-full rounded-full py-5 font-semibold"
+            >
+              <Send className="mr-2 h-4 w-4" />
+              {actionBusy === "banner" ? "Updating..." : "Broadcast Announcement"}
             </Button>
+
+            <div className="rounded-2xl border border-border bg-background/50 p-4 text-xs text-muted-foreground">
+              <p className="font-semibold text-foreground">Security & Governance Lock</p>
+              <p className="mt-1">
+                Per official Arts alive Blaze 8.0 rules, competition programmes ({totalComps} events)
+                and dual-judge scorecards (1st = 10, 2nd = 7, 3rd = 4) are locked against manual
+                alteration.
+              </p>
+            </div>
           </form>
 
-          <div className="rounded-3xl border border-border bg-card p-6">
+          <div className="rounded-3xl border border-border bg-card p-6 shadow-xl">
             <h2 className="font-display text-3xl uppercase">
-              Contestant Roster ({state.students.length})
+              Verified Contestants ({state.students.length})
             </h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Click any student to load them into the editor on the left.
-            </p>
             <div className="mt-4 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
               {state.students.map((s) => (
-                <button
+                <div
                   key={s.code}
-                  type="button"
-                  onClick={() => {
-                    setStuCode(s.code);
-                    setStuName(s.name);
-                    setStuZone(s.zone);
-                    setStuTeam(s.teamId ?? "");
-                  }}
-                  className="flex items-center justify-between rounded-2xl border border-border bg-background/50 px-3.5 py-2.5 text-left text-sm hover:border-primary"
+                  className="flex items-center justify-between rounded-2xl border border-border bg-background/50 px-4 py-3 text-sm"
                 >
                   <span>
-                    <strong className="text-primary">#{s.code}</strong> {s.name}
+                    <strong className="font-mono text-primary">#{s.code}</strong> {s.name}
                   </span>
-                  <span className="text-xs text-muted-foreground">
+                  <span className="rounded-full border border-border px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
                     {s.teamId === "der-zenix"
                       ? "ZENIX"
                       : s.teamId === "der-zorvex"
                         ? "ZORVEX"
-                        : s.zone}
+                        : getZoneLabel(s.zone)}
                   </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ================= TAB 4: BONUS & SUPABASE SYNC ================= */}
-      {activeTab === "settings" && (
-        <div className="mt-8 grid gap-8 lg:grid-cols-2">
-          <form
-            onSubmit={handleSaveSettings}
-            className="space-y-5 rounded-3xl border border-border bg-card p-6 sm:p-8"
-          >
-            <h2 className="font-display text-3xl uppercase">House Bonus & Banner</h2>
-
-            <div>
-              <label className="block text-xs uppercase tracking-wider text-muted-foreground">
-                Portal Announcement
-              </label>
-              <textarea
-                rows={2}
-                value={announcement}
-                onChange={(e) => setAnnouncement(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-border bg-background p-3 text-sm"
-              />
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              {state.teams.map((t) => (
-                <div
-                  key={t.id}
-                  className="rounded-2xl border border-border bg-background/50 p-4"
-                >
-                  <label className="block text-xs font-bold uppercase text-primary">
-                    {t.name} Bonus Points
-                  </label>
-                  <input
-                    type="number"
-                    value={bonuses[t.id] ?? 0}
-                    onChange={(e) =>
-                      setBonuses((prev) => ({ ...prev, [t.id]: Number(e.target.value) }))
-                    }
-                    className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2 text-lg font-bold"
-                  />
                 </div>
               ))}
-            </div>
-
-            <Button type="submit" disabled={busy} className="rounded-full px-7 py-5">
-              <Save className="mr-2 h-4 w-4" /> Save Settings
-            </Button>
-          </form>
-
-          <div className="space-y-4 rounded-3xl border border-border bg-card p-6 sm:p-8">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-display text-3xl uppercase">Supabase Cloud Sync</h2>
-              <Button
-                type="button"
-                variant="outline"
-                className="rounded-full"
-                disabled={busy}
-                onClick={handleManualSync}
-              >
-                <RefreshCw className="mr-2 h-4 w-4" /> Sync Now
-              </Button>
-            </div>
-
-            <p className="text-sm text-muted-foreground">
-              Connected project: <code>eeantqytjlswoshcxfen.supabase.co</code>.{" "}
-              {supabaseConnected
-                ? "Cloud database table is live and syncing automatically!"
-                : "To activate cloud persistence across devices, run the SQL setup below once in your Supabase SQL Editor (also saved in supabase/setup_fest_tables.sql)."}
-            </p>
-
-            {supabaseError && !supabaseConnected && (
-              <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
-                Status: {supabaseError}
-              </p>
-            )}
-
-            <div className="relative">
-              <pre className="max-h-56 overflow-auto rounded-2xl border border-border bg-background p-4 text-xs text-foreground/85">
-                {SQL_SNIPPET}
-              </pre>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                className="absolute right-3 top-3 rounded-full"
-                onClick={() => {
-                  navigator.clipboard.writeText(SQL_SNIPPET);
-                  toast.success("SQL copied! Paste into Supabase SQL Editor & click Run.");
-                }}
-              >
-                <Copy className="mr-1.5 h-3.5 w-3.5" /> Copy SQL
-              </Button>
             </div>
           </div>
         </div>

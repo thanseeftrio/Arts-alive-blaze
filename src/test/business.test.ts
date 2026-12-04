@@ -5,6 +5,7 @@ import {
   computeStudentSummaries,
   computeTeamStandings,
   createInitialFestState,
+  getEvaluatableEntries,
   publishResultSchema,
 } from "@/lib/fest-data";
 
@@ -28,7 +29,7 @@ describe("Arts alive Blaze 8.0 fest rules & roster", () => {
     expect(state.competitions).toHaveLength(28);
   });
 
-  it("calculates house standings and individual student points when results are published", () => {
+  it("calculates fixed 10/7/4 house standings and individual student points when results are published", () => {
     const state = createInitialFestState();
     const mehandi = state.competitions.find((c) => c.id === "higher-mehandi")!;
     mehandi.status = "published";
@@ -37,28 +38,41 @@ describe("Arts alive Blaze 8.0 fest rules & roster", () => {
         place: 1,
         studentCode: "402", // Hajira Rizna (DER ZENIX)
         teamId: "der-zenix",
-        grade: "A+",
-        points: calculateSuggestedPoints(1, "A+", false), // 5 + 5 = 10
+        grade: "none",
+        points: calculateSuggestedPoints(1), // 10
+        avgMark: 9.25,
       },
       {
         place: 2,
         studentCode: "401", // Ayisha Asna (DER ZORVEX)
         teamId: "der-zorvex",
-        grade: "A",
-        points: calculateSuggestedPoints(2, "A", false), // 3 + 3 = 6
+        grade: "none",
+        points: calculateSuggestedPoints(2), // 7
+        avgMark: 8.5,
+      },
+      {
+        place: 3,
+        studentCode: "407", // Sara Saiba (DER ZENIX)
+        teamId: "der-zenix",
+        grade: "none",
+        points: calculateSuggestedPoints(3), // 4
+        avgMark: 7.75,
       },
     ];
 
     const standings = computeTeamStandings(state);
     expect(standings[0]?.team.id).toBe("der-zenix");
-    expect(standings[0]?.totalPoints).toBe(10);
+    expect(standings[0]?.totalPoints).toBe(14);
     expect(standings[1]?.team.id).toBe("der-zorvex");
-    expect(standings[1]?.totalPoints).toBe(6);
+    expect(standings[1]?.totalPoints).toBe(7);
 
     const summaries = computeStudentSummaries(state);
     const rizna = summaries.find((s) => s.student.code === "402")!;
     expect(rizna.individualPoints).toBe(10);
     expect(rizna.firstCount).toBe(1);
+
+    const spellBee = state.competitions.find((c) => c.id === "upper-spell-bee")!;
+    expect(getEvaluatableEntries(spellBee, state)).toHaveLength(6);
   });
 
   it("validates result publishing inputs with shared schema", () => {

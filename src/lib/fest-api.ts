@@ -1,15 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
-import { z } from "zod";
-import {
-  createInitialFestState,
-  publishResultSchema,
-  updateSettingsSchema,
-  upsertCompetitionSchema,
-  upsertStudentSchema,
-  type FestState,
-} from "./fest-data";
+import { createInitialFestState, type FestState, type PlacementWinner } from "./fest-data";
 
-// Public publishable Supabase credentials (protected by RLS + private.admin_config bcrypt RPCs)
+// Public publishable Supabase credentials (protected by RLS + private schema bcrypt RPCs)
 const FALLBACK_SUPABASE_URL = "https://eeantqytjlswoshcxfen.supabase.co";
 const FALLBACK_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_oi9ZnVyTczIIn0jBouBskQ_oU0Nspeq";
 
@@ -40,12 +32,17 @@ function resolveSupabaseConfig(): { url: string; key: string } {
 
 let cachedClient: ReturnType<typeof createClient> | null = null;
 
-function getFestSupabaseClient() {
+export function getFestSupabaseClient() {
   if (cachedClient) return cachedClient;
   const { url, key } = resolveSupabaseConfig();
 
   cachedClient = createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
+    realtime: {
+      params: {
+        eventsPerSecond: 20,
+      },
+    },
     global: {
       fetch: (input, init) => {
         const headers = new Headers(
@@ -58,12 +55,24 @@ function getFestSupabaseClient() {
           headers.delete("Authorization");
         }
         headers.set("apikey", key);
+        // Prevent intermediate browser/CDN caching on REST reads so results are always fresh
+        headers.set("cache-control", "no-cache");
         return fetch(input, { ...init, headers });
       },
     },
   });
 
   return cachedClient;
+}
+
+type RpcCaller = <T>(
+  fn: string,
+  args: Record<string, unknown>,
+) => Promise<{ data: T | null; error: { message: string } | null }>;
+
+function callRpc<T>(fn: string, args: Record<string, unknown>) {
+  const supabase = getFestSupabaseClient();
+  return (supabase.rpc as unknown as RpcCaller)<T>(fn, args);
 }
 
 let localFallbackCache: FestState | null = null;
@@ -105,171 +114,191 @@ export async function fetchFestData(): Promise<{
   }
 }
 
-async function saveStateToSupabase(
-  nextState: FestState,
-  passcode: string,
-): Promise<{ state: FestState; supabaseSynced: boolean; supabaseMessage?: string | undefined }> {
-  nextState.updatedAt = new Date().toISOString();
-  localFallbackCache = nextState;
+// ================= AUTHENTICATION & PORTAL API =================
 
-  const supabase = getFestSupabaseClient();
-  const { error } = await (supabase.rpc as unknown as (
-    fn: string,
-    args: Record<string, unknown>,
-  ) => Promise<{ error: { message: string } | null }>)("upsert_fest_state", {
-    p_passcode: passcode.trim(),
-    p_expected_hash: "",
-    p_state: nextState,
+export interface PortalAuthResult {
+  ok: boolean;
+  username?: string;
+  role?: "admin" | "judge1" | "judge2";
+  displayName?: string;
+  error?: string;
+}
+
+export async function portalLoginClient(identifier: string, password: string): Promise<PortalAuthResult> {
+  const { data, error } = await callRpc<PortalAuthResult>("portal_login", {
+    p_identifier: identifier.trim(),
+    p_password: password.trim(),
+  });
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+  return data ?? { ok: false, error: "Unable to verify credentials." };
+}
+
+// ================= JUDGE PORTAL API =================
+
+export interface JudgeScoreInput {
+  entryKey: string;
+  label: string;
+  studentCode?: string | undefined;
+  studentCodes?: string[] | undefined;
+  teamId: string | null;
+  mark: number;
+}
+
+export interface JudgeSubmissionRecord {
+  scores: JudgeScoreInput[];
+  submittedAt: string;
+}
+
+export interface JudgeDashboardResponse {
+  judgeNo: 1 | 2;
+  displayName: string;
+  submissions: Record<string, JudgeSubmissionRecord>;
+}
+
+export async function fetchJudgeDashboardClient(
+  identifier: string,
+  password: string,
+): Promise<JudgeDashboardResponse> {
+  const { data, error } = await callRpc<JudgeDashboardResponse>("get_judge_dashboard", {
+    p_identifier: identifier.trim(),
+    p_password: password.trim(),
+  });
+  if (error || !data) {
+    throw new Error(error?.message || "Failed to load Judge Portal");
+  }
+  return data;
+}
+
+export async function submitJudgeEvaluationClient(input: {
+  identifier: string;
+  password: string;
+  competitionId: string;
+  scores: JudgeScoreInput[];
+}): Promise<{ ok: boolean; judgeNo: number; bothJudgesCompleted: boolean }> {
+  const { data, error } = await callRpc<{
+    ok: boolean;
+    judgeNo: number;
+    bothJudgesCompleted: boolean;
+  }>("submit_judge_evaluation", {
+    p_identifier: input.identifier.trim(),
+    p_password: input.password.trim(),
+    p_competition_id: input.competitionId,
+    p_scores: input.scores,
   });
 
-  if (error) {
-    if (error.message.toLowerCase().includes("incorrect organizer passcode")) {
-      throw new Error("Incorrect organizer passcode.");
-    }
-    return { state: nextState, supabaseSynced: false, supabaseMessage: error.message };
+  if (error || !data) {
+    throw new Error(error?.message || "Could not submit evaluation");
   }
-
-  return { state: nextState, supabaseSynced: true };
+  return data;
 }
 
-export async function verifyOrganizerPasscodeClient(input: { passcode: string }) {
-  const parsed = z.object({ passcode: z.string() }).parse(input);
-  const trimmed = parsed.passcode.trim();
-  if (!trimmed) {
-    return { ok: false, supabaseConnected: false };
+// ================= ADMIN DASHBOARD API =================
+
+export interface ScoreBreakdownRow {
+  entryKey: string;
+  label: string;
+  studentCode?: string | null;
+  studentCodes?: string[] | null;
+  teamId: string | null;
+  j1Mark: number;
+  j2Mark: number;
+  totalMark: number;
+  avgMark: number;
+  rank: number;
+  points: number;
+}
+
+export interface AdminCompetitionResult {
+  placements: PlacementWinner[];
+  breakdown: ScoreBreakdownRow[];
+  judgeLocked: boolean;
+  savedInAdmin: boolean;
+  published: boolean;
+  notes?: string | null;
+  updatedAt?: string;
+  publishedAt?: string | null;
+}
+
+export interface JudgeCompletionStatus {
+  judge1Submitted: boolean;
+  judge1At?: string | null;
+  judge2Submitted: boolean;
+  judge2At?: string | null;
+}
+
+export interface AdminDashboardResponse {
+  displayName: string;
+  results: Record<string, AdminCompetitionResult>;
+  judgeStatus: Record<string, JudgeCompletionStatus>;
+}
+
+export async function fetchAdminDashboardClient(
+  identifier: string,
+  password: string,
+): Promise<AdminDashboardResponse> {
+  const { data, error } = await callRpc<AdminDashboardResponse>("get_admin_dashboard", {
+    p_identifier: identifier.trim(),
+    p_password: password.trim(),
+  });
+  if (error || !data) {
+    throw new Error(error?.message || "Failed to load Admin Dashboard");
   }
+  return data;
+}
 
-  try {
-    const supabase = getFestSupabaseClient();
-    const { data, error } = await (supabase.rpc as unknown as (
-      fn: string,
-      args: Record<string, unknown>,
-    ) => Promise<{ data: boolean | null; error: { message: string } | null }>)(
-      "verify_fest_passcode",
-      { p_passcode: trimmed },
-    );
-
-    if (!error && typeof data === "boolean") {
-      return { ok: data, supabaseConnected: true };
-    }
-
-    return {
-      ok: false,
-      supabaseConnected: false,
-      supabaseError: error?.message,
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      supabaseConnected: false,
-      supabaseError: err instanceof Error ? err.message : "Could not reach Supabase",
-    };
+export async function adminSaveResultClient(input: {
+  identifier: string;
+  password: string;
+  competitionId: string;
+  notes?: string;
+}): Promise<{ ok: boolean; savedAt: string }> {
+  const { data, error } = await callRpc<{ ok: boolean; savedAt: string }>("admin_save_result", {
+    p_identifier: input.identifier.trim(),
+    p_password: input.password.trim(),
+    p_competition_id: input.competitionId,
+    p_notes: input.notes ?? "",
+  });
+  if (error || !data) {
+    throw new Error(error?.message || "Failed to save in Admin Dashboard");
   }
+  return data;
 }
 
-export async function publishCompetitionResultClient(input: unknown) {
-  const data = publishResultSchema.parse(input);
-  const { state } = await fetchFestData();
-
-  const idx = state.competitions.findIndex((c) => c.id === data.competitionId);
-  if (idx === -1) throw new Error("Competition not found.");
-
-  const existing = state.competitions[idx]!;
-  state.competitions[idx] = {
-    ...existing,
-    status: data.status,
-    placements: data.placements,
-    notes: data.notes,
-    publishedAt: data.status === "published" ? new Date().toISOString() : existing.publishedAt,
-  };
-
-  return saveStateToSupabase(state, data.passcode);
-}
-
-export async function upsertCompetitionClient(input: unknown) {
-  const data = upsertCompetitionSchema.parse(input);
-  const { state } = await fetchFestData();
-
-  const slug =
-    data.id && data.id.length > 0
-      ? data.id
-      : `${data.zone}-${data.name
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/(^-|-$)/g, "")}-${Date.now().toString(36).slice(-4)}`;
-
-  const existingIdx = state.competitions.findIndex((c) => c.id === slug);
-  if (existingIdx >= 0) {
-    const prev = state.competitions[existingIdx]!;
-    state.competitions[existingIdx] = {
-      ...prev,
-      name: data.name,
-      zone: data.zone,
-      stage: data.stage,
-      isGroup: data.isGroup,
-      participants: data.participants,
-    };
-  } else {
-    state.competitions.push({
-      id: slug,
-      name: data.name,
-      zone: data.zone,
-      stage: data.stage,
-      isGroup: data.isGroup,
-      participants: data.participants,
-      status: "upcoming",
-      placements: [],
-    });
+export async function adminPublishResultClient(input: {
+  identifier: string;
+  password: string;
+  competitionId: string;
+  notes?: string;
+}): Promise<{ ok: boolean; publishedAt: string }> {
+  const { data, error } = await callRpc<{ ok: boolean; publishedAt: string }>(
+    "admin_publish_result",
+    {
+      p_identifier: input.identifier.trim(),
+      p_password: input.password.trim(),
+      p_competition_id: input.competitionId,
+      p_notes: input.notes ?? "",
+    },
+  );
+  if (error || !data) {
+    throw new Error(error?.message || "Failed to publish live result");
   }
-
-  return saveStateToSupabase(state, data.passcode);
+  return data;
 }
 
-export async function deleteCompetitionClient(input: { passcode: string; competitionId: string }) {
-  const data = z
-    .object({ passcode: z.string().min(1), competitionId: z.string().min(1) })
-    .parse(input);
-  const { state } = await fetchFestData();
-  state.competitions = state.competitions.filter((c) => c.id !== data.competitionId);
-  return saveStateToSupabase(state, data.passcode);
-}
-
-export async function upsertStudentClient(input: unknown) {
-  const data = upsertStudentSchema.parse(input);
-  const { state } = await fetchFestData();
-  const idx = state.students.findIndex((s) => s.code.toLowerCase() === data.code.toLowerCase());
-
-  const record = {
-    code: data.code.toUpperCase(),
-    name: data.name,
-    shortName: data.shortName,
-    zone: data.zone,
-    teamId: data.teamId && data.teamId.length > 0 ? data.teamId : null,
-  };
-
-  if (idx >= 0) {
-    state.students[idx] = record;
-  } else {
-    state.students.push(record);
-    state.students.sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
+export async function adminUpdateAnnouncementClient(input: {
+  identifier: string;
+  password: string;
+  announcement: string;
+}): Promise<{ ok: boolean }> {
+  const { data, error } = await callRpc<{ ok: boolean }>("admin_update_announcement", {
+    p_identifier: input.identifier.trim(),
+    p_password: input.password.trim(),
+    p_announcement: input.announcement,
+  });
+  if (error || !data) {
+    throw new Error(error?.message || "Failed to update announcement");
   }
-
-  return saveStateToSupabase(state, data.passcode);
-}
-
-export async function updateFestSettingsClient(input: unknown) {
-  const data = updateSettingsSchema.parse(input);
-  const { state } = await fetchFestData();
-  state.announcement = data.announcement;
-  for (const bonus of data.teamBonuses) {
-    const team = state.teams.find((t) => t.id === bonus.teamId);
-    if (team) team.bonusPoints = bonus.bonusPoints;
-  }
-  return saveStateToSupabase(state, data.passcode);
-}
-
-export async function syncStateToSupabaseClient(input: { passcode: string }) {
-  const data = z.object({ passcode: z.string().min(1) }).parse(input);
-  const { state } = await fetchFestData();
-  return saveStateToSupabase(state, data.passcode);
+  return data;
 }

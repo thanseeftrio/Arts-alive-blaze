@@ -45,6 +45,9 @@ export interface PlacementWinner {
   customLabel?: string | undefined; // optional e.g. "DER ZENIX (Group A)"
   grade: GradeId;
   points: number;
+  avgMark?: number | undefined;
+  j1Mark?: number | undefined;
+  j2Mark?: number | undefined;
 }
 
 export interface Competition {
@@ -138,15 +141,96 @@ export const ZONES: ZoneMeta[] = [
   },
 ];
 
-export const DEFAULT_POINTS = {
-  individual: { 1: 5, 2: 3, 3: 1 },
-  group: { 1: 10, 2: 6, 3: 3 },
-  gradeBonus: { "A+": 5, A: 3, B: 1, C: 0, none: 0 },
+export const FIXED_PLACEMENT_POINTS = {
+  1: 10,
+  2: 7,
+  3: 4,
 } as const;
 
-export function calculateSuggestedPoints(place: 1 | 2 | 3, grade: GradeId, isGroup: boolean): number {
-  const base = isGroup ? DEFAULT_POINTS.group[place] : DEFAULT_POINTS.individual[place];
-  return base + DEFAULT_POINTS.gradeBonus[grade];
+export const DEFAULT_POINTS = {
+  individual: FIXED_PLACEMENT_POINTS,
+  group: FIXED_PLACEMENT_POINTS,
+  gradeBonus: { "A+": 0, A: 0, B: 0, C: 0, none: 0 },
+} as const;
+
+export function calculateSuggestedPoints(
+  place: 1 | 2 | 3,
+  _grade: GradeId = "none",
+  _isGroup = false,
+): number {
+  return FIXED_PLACEMENT_POINTS[place];
+}
+
+export interface EvaluatableEntry {
+  entryKey: string;
+  label: string;
+  chestCode?: string | undefined;
+  studentCode?: string | undefined;
+  studentCodes?: string[] | undefined;
+  memberNames?: string[] | undefined;
+  teamId: string | null;
+  teamName: string;
+  groupLabel?: string | undefined;
+}
+
+export function getEvaluatableEntries(comp: Competition, state: FestState): EvaluatableEntry[] {
+  const studentMap = new Map(state.students.map((s) => [s.code, s]));
+  const teamMap = new Map(state.teams.map((t) => [t.id, t]));
+  const entries: EvaluatableEntry[] = [];
+
+  if (comp.isGroup) {
+    comp.participants.forEach((pg, idx) => {
+      const team = teamMap.get(pg.teamId);
+      const teamName = team?.name ?? pg.teamId.toUpperCase();
+      const label = pg.groupLabel ? `${teamName} — ${pg.groupLabel}` : teamName;
+      const memberNames = pg.studentCodes.map((code) => {
+        const st = studentMap.get(code);
+        return st ? `#${st.code} ${st.name}` : `#${code}`;
+      });
+      entries.push({
+        entryKey: `grp:${pg.teamId}:${pg.groupLabel ?? idx}`,
+        label,
+        studentCodes: pg.studentCodes,
+        memberNames,
+        teamId: pg.teamId,
+        teamName,
+        groupLabel: pg.groupLabel,
+      });
+    });
+    return entries;
+  }
+
+  // Individual competition
+  const seenCodes = new Set<string>();
+  comp.participants.forEach((pg) => {
+    const team = teamMap.get(pg.teamId);
+    const teamName = team?.name ?? pg.teamId.toUpperCase();
+    if (pg.studentCodes.length === 0) {
+      // Fallback entry when team slot has no named students yet (e.g. Higher Zone Quiz ZENIX)
+      entries.push({
+        entryKey: `team-rep:${pg.teamId}`,
+        label: `${teamName} Candidate`,
+        teamId: pg.teamId,
+        teamName,
+      });
+      return;
+    }
+    for (const code of pg.studentCodes) {
+      if (seenCodes.has(code)) continue;
+      seenCodes.add(code);
+      const st = studentMap.get(code);
+      entries.push({
+        entryKey: `stu:${code}`,
+        label: st ? st.name : `Contestant #${code}`,
+        chestCode: code,
+        studentCode: code,
+        teamId: st?.teamId ?? pg.teamId,
+        teamName: (st?.teamId ? teamMap.get(st.teamId)?.name : undefined) ?? teamName,
+      });
+    }
+  });
+
+  return entries;
 }
 
 export const INITIAL_TEAMS: Team[] = [
