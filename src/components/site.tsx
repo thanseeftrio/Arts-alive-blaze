@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Award,
   House,
+  Scale,
   ShieldCheck,
   Sparkles,
   Trophy,
@@ -63,7 +64,7 @@ export function Logo() {
         <span className="font-display block text-sm uppercase tracking-wide leading-none text-foreground sm:text-lg md:text-xl">
           {festMeta.themeTitle} :
         </span>
-        <span className="font-serif-editorial mt-0.5 block text-[11px] italic leading-none text-primary sm:text-xs md:text-sm">
+        <span className="font-serif-editorial mt-0.5 hidden text-[11px] italic leading-none text-primary sm:block sm:text-xs md:text-sm">
           Traces{" "}
           <span className="font-sans text-[10px] font-bold not-italic text-[#e04832] sm:text-[11px]">
             Of
@@ -119,10 +120,18 @@ export function Header() {
             Contestants
           </Link>
           <Link
-            to="/admin"
-            className="group inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-2 md:px-5 md:py-2.5 text-xs sm:text-sm font-semibold text-primary-foreground transition-transform hover:scale-105"
+            to="/judge"
+            className="group inline-flex items-center gap-1 rounded-full border border-primary/50 bg-card/90 px-3 py-2 md:px-4.5 md:py-2.5 text-xs sm:text-sm font-semibold text-primary transition-all hover:scale-105 hover:bg-primary hover:text-primary-foreground"
           >
-            Result Desk
+            <Scale className="h-3.5 w-3.5" />
+            <span>Judge</span>
+          </Link>
+          <Link
+            to="/admin"
+            className="group inline-flex items-center gap-1 rounded-full bg-primary px-3 py-2 md:px-5 md:py-2.5 text-xs sm:text-sm font-semibold text-primary-foreground transition-transform hover:scale-105"
+          >
+            <span className="sm:hidden">Admin</span>
+            <span className="hidden sm:inline">Result Desk</span>
             <ArrowUpRight className="h-3.5 w-3.5 transition-transform group-hover:rotate-45" />
           </Link>
         </nav>
@@ -139,6 +148,7 @@ export function BottomNav() {
     { label: "Results", to: "/results" as const, icon: Trophy },
     { label: "Events", to: "/competitions" as const, icon: Sparkles },
     { label: "Students", to: "/students" as const, icon: Users },
+    { label: "Judge", to: "/judge" as const, icon: Scale },
     { label: "Admin", to: "/admin" as const, icon: ShieldCheck },
   ];
 
@@ -253,7 +263,7 @@ export function PillButton({
   children,
   variant = "solid",
 }: {
-  to?: "/" | "/results" | "/competitions" | "/students" | "/admin";
+  to?: "/" | "/results" | "/competitions" | "/students" | "/admin" | "/judge";
   href?: string;
   children: ReactNode;
   variant?: "solid" | "outline";
