@@ -51,20 +51,24 @@ export function Reveal({
 
 export function Logo() {
   return (
-    <span className="inline-flex items-center gap-3">
+    <span className="inline-flex items-center gap-2 sm:gap-3">
       <img
         src="/fest/logo-arts-alive.png"
         alt="Arts alive Blaze 8.0"
         width={92}
         height={46}
-        className="h-10 w-auto object-contain"
+        className="h-8 w-auto shrink-0 object-contain sm:h-10"
       />
-      <span className="hidden sm:block">
-        <span className="font-display block text-xl uppercase tracking-wide leading-none text-foreground">
-          {festMeta.name}
+      <span className="block text-left">
+        <span className="font-display block text-sm uppercase tracking-wide leading-none text-foreground sm:text-lg md:text-xl">
+          {festMeta.themeTitle} :
         </span>
-        <span className="block text-[11px] font-medium tracking-widest uppercase text-primary">
-          {festMeta.edition} · Sullia
+        <span className="font-serif-editorial mt-0.5 block text-[11px] italic leading-none text-primary sm:text-xs md:text-sm">
+          Traces{" "}
+          <span className="font-sans text-[10px] font-bold not-italic text-[#e04832] sm:text-[11px]">
+            Of
+          </span>{" "}
+          a Silenced Brilliance
         </span>
       </span>
     </span>
@@ -95,21 +99,21 @@ export function Header() {
         <nav className="flex items-center gap-2 sm:gap-5 md:gap-7" aria-label="Main navigation">
           <Link
             to="/results"
-            className="text-xs sm:text-sm font-medium text-foreground/85 transition-colors hover:text-primary"
+            className="hidden md:inline-block text-sm font-medium text-foreground/85 transition-colors hover:text-primary"
             activeProps={{ className: "text-primary underline underline-offset-4" }}
           >
             Results
           </Link>
           <Link
             to="/competitions"
-            className="text-xs sm:text-sm font-medium text-foreground/85 transition-colors hover:text-primary"
+            className="hidden md:inline-block text-sm font-medium text-foreground/85 transition-colors hover:text-primary"
             activeProps={{ className: "text-primary underline underline-offset-4" }}
           >
             Competitions
           </Link>
           <Link
             to="/students"
-            className="hidden sm:inline-block text-sm font-medium text-foreground/85 transition-colors hover:text-primary"
+            className="hidden md:inline-block text-sm font-medium text-foreground/85 transition-colors hover:text-primary"
             activeProps={{ className: "text-primary underline underline-offset-4" }}
           >
             Contestants

@@ -213,7 +213,7 @@ function Index() {
   return (
     <main id="main-content">
       {/* ================= HERO ================= */}
-      <section className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-5 pt-28 pb-16 text-center">
+      <section className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-5 pt-32 pb-20 text-center md:pt-36">
         <Link
           to="/results"
           className="animate-fade-up mb-6 inline-flex flex-wrap items-center justify-center gap-2.5 rounded-full border border-border bg-card/90 px-4 py-2 text-xs sm:text-sm shadow-md backdrop-blur"
@@ -269,7 +269,7 @@ function Index() {
             Arts alive Blaze 8.0 — Faded Papyrus: Traces Of a Silenced Brilliance
           </span>
           <span aria-hidden="true">
-            <Line text="FADED PAPYRUS" delay={120} />
+            <Line text="ARTS ALIVE" delay={120} />
             <Line text="BLAZE 8.0 FEST" delay={260} />
           </span>
         </h1>
