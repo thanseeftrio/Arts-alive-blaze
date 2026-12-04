@@ -193,23 +193,23 @@ export const INITIAL_STUDENTS: Student[] = [
   { code: "309", name: "Fathima Fahima", shortName: "Fahima", zone: "upper", teamId: "der-zenix" },
 
   // Lower Zone (201 - 217)
-  { code: "201", name: "Ifrath Nafeesa", shortName: "Ifrath", zone: "lower", teamId: null },
-  { code: "202", name: "Fathima Afah", shortName: "Afah", zone: "lower", teamId: null },
-  { code: "203", name: "Shiya Fathima", shortName: "Shiya", zone: "lower", teamId: null },
-  { code: "204", name: "Ayisha Shazna", shortName: "Shazna", zone: "lower", teamId: null },
-  { code: "205", name: "Fathima Rimsha", shortName: "Rimsha", zone: "lower", teamId: null },
-  { code: "206", name: "Asiya Aiza", shortName: "Aiza", zone: "lower", teamId: null },
-  { code: "207", name: "Fathima Nashwa", shortName: "Nashwa", zone: "lower", teamId: null },
-  { code: "208", name: "Aleeza Fathima", shortName: "Aleeza", zone: "lower", teamId: null },
-  { code: "209", name: "Ayisha Riza", shortName: "Ayisha Riza", zone: "lower", teamId: null },
-  { code: "210", name: "Ayisha Thahseena", shortName: "Thahseena", zone: "lower", teamId: null },
-  { code: "211", name: "Ayisha Zida", shortName: "Zida", zone: "lower", teamId: null },
-  { code: "212", name: "Ayisha Hamna", shortName: "Hamna", zone: "lower", teamId: null },
-  { code: "213", name: "Fathima Nazla", shortName: "Nazla", zone: "lower", teamId: null },
-  { code: "214", name: "Fathima Sajida", shortName: "Sajida", zone: "lower", teamId: null },
-  { code: "215", name: "Hiza Aleema", shortName: "Hiza", zone: "lower", teamId: null },
-  { code: "216", name: "Ayisha Hiba", shortName: "Ayisha Hiba", zone: "lower", teamId: null },
-  { code: "217", name: "Nafeesa Nahida", shortName: "Nahida", zone: "lower", teamId: null },
+  { code: "201", name: "Ifrath Nafeesa", shortName: "Ifrath", zone: "lower", teamId: "der-zenix" },
+  { code: "202", name: "Fathima Afah", shortName: "Afah", zone: "lower", teamId: "der-zenix" },
+  { code: "203", name: "Shiya Fathima", shortName: "Shiya", zone: "lower", teamId: "der-zenix" },
+  { code: "204", name: "Ayisha Shazna", shortName: "Shazna", zone: "lower", teamId: "der-zorvex" },
+  { code: "205", name: "Fathima Rimsha", shortName: "Rimsha", zone: "lower", teamId: "der-zorvex" },
+  { code: "206", name: "Asiya Aiza", shortName: "Aiza", zone: "lower", teamId: "der-zenix" },
+  { code: "207", name: "Fathima Nashwa", shortName: "Nashwa", zone: "lower", teamId: "der-zenix" },
+  { code: "208", name: "Aleeza Fathima", shortName: "Aleeza", zone: "lower", teamId: "der-zorvex" },
+  { code: "209", name: "Ayisha Riza", shortName: "Ayisha Riza", zone: "lower", teamId: "der-zorvex" },
+  { code: "210", name: "Ayisha Thahseena", shortName: "Thahseena", zone: "lower", teamId: "der-zorvex" },
+  { code: "211", name: "Ayisha Zida", shortName: "Zida", zone: "lower", teamId: "der-zenix" },
+  { code: "212", name: "Ayisha Hamna", shortName: "Hamna", zone: "lower", teamId: "der-zenix" },
+  { code: "213", name: "Fathima Nazla", shortName: "Nazla", zone: "lower", teamId: "der-zenix" },
+  { code: "214", name: "Fathima Sajida", shortName: "Sajida", zone: "lower", teamId: "der-zenix" },
+  { code: "215", name: "Hiza Aleema", shortName: "Hiza", zone: "lower", teamId: "der-zorvex" },
+  { code: "216", name: "Ayisha Hiba", shortName: "Ayisha Hiba", zone: "lower", teamId: "der-zorvex" },
+  { code: "217", name: "Nafeesa Nahida", shortName: "Nahida", zone: "lower", teamId: "der-zorvex" },
 ];
 
 export const INITIAL_COMPETITIONS: Competition[] = [
@@ -400,6 +400,32 @@ export const INITIAL_COMPETITIONS: Competition[] = [
       { teamId: "der-zorvex", studentCodes: ["403", "401", "406", "408"] },
     ],
   },
+  {
+    id: "higher-quiz",
+    name: "Quiz",
+    zone: "higher",
+    stage: "off-stage",
+    isGroup: false,
+    status: "upcoming",
+    placements: [],
+    participants: [
+      { teamId: "der-zenix", studentCodes: [] },
+      { teamId: "der-zorvex", studentCodes: ["408", "403"] },
+    ],
+  },
+  {
+    id: "higher-cooking-without-fire",
+    name: "Cooking Without Fire",
+    zone: "higher",
+    stage: "off-stage",
+    isGroup: true,
+    status: "upcoming",
+    placements: [],
+    participants: [
+      { teamId: "der-zenix", studentCodes: [] },
+      { teamId: "der-zorvex", studentCodes: [] },
+    ],
+  },
 
   // ================= HIGHER ZONE (STAGE PROGRAM) =================
   {
@@ -471,6 +497,112 @@ export const INITIAL_COMPETITIONS: Competition[] = [
     participants: [
       { teamId: "der-zenix", studentCodes: ["404", "407", "402", "405"] },
       { teamId: "der-zorvex", studentCodes: ["401", "403", "406", "408"] },
+    ],
+  },
+
+  // ================= LOWER ZONE (OFF-STAGE) =================
+  {
+    id: "lower-handwriting",
+    name: "Handwriting",
+    zone: "lower",
+    stage: "off-stage",
+    isGroup: false,
+    status: "upcoming",
+    placements: [],
+    participants: [
+      { teamId: "der-zenix", studentCodes: ["201", "202", "212", "211", "214", "213"] },
+      { teamId: "der-zorvex", studentCodes: ["216", "215", "217", "210", "205", "204", "209"] },
+    ],
+  },
+  {
+    id: "lower-drawing",
+    name: "Drawing",
+    zone: "lower",
+    stage: "off-stage",
+    isGroup: false,
+    status: "upcoming",
+    placements: [],
+    participants: [
+      {
+        teamId: "der-zenix",
+        studentCodes: ["202", "201", "211", "212", "206", "203", "207", "213", "214"],
+      },
+      {
+        teamId: "der-zorvex",
+        studentCodes: ["216", "208", "215", "217", "210", "205", "204", "209"],
+      },
+    ],
+  },
+
+  // ================= LOWER ZONE (STAGE PROGRAM) =================
+  {
+    id: "lower-story-telling",
+    name: "Story Telling",
+    zone: "lower",
+    stage: "stage",
+    isGroup: false,
+    status: "upcoming",
+    placements: [],
+    participants: [
+      { teamId: "der-zenix", studentCodes: ["206", "202", "201", "211", "212"] },
+      { teamId: "der-zorvex", studentCodes: ["210", "208"] },
+    ],
+  },
+  {
+    id: "lower-song",
+    name: "Song",
+    zone: "lower",
+    stage: "stage",
+    isGroup: false,
+    status: "upcoming",
+    placements: [],
+    participants: [
+      {
+        teamId: "der-zenix",
+        studentCodes: ["202", "201", "203", "207", "211", "212", "214", "213"],
+      },
+      { teamId: "der-zorvex", studentCodes: ["215", "205", "209", "204", "216", "208"] },
+    ],
+  },
+  {
+    id: "lower-qirath",
+    name: "Qirath",
+    zone: "lower",
+    stage: "stage",
+    isGroup: false,
+    status: "upcoming",
+    placements: [],
+    participants: [
+      { teamId: "der-zenix", studentCodes: ["202", "211", "212", "213"] },
+      { teamId: "der-zorvex", studentCodes: ["216", "210"] },
+    ],
+  },
+  {
+    id: "lower-kithab-reading",
+    name: "Kithab Reading",
+    zone: "lower",
+    stage: "stage",
+    isGroup: false,
+    status: "upcoming",
+    placements: [],
+    participants: [
+      { teamId: "der-zenix", studentCodes: ["201", "207", "206"] },
+      { teamId: "der-zorvex", studentCodes: ["217", "204", "215"] },
+    ],
+  },
+  {
+    id: "lower-group-song",
+    name: "Group Song",
+    zone: "lower",
+    stage: "stage",
+    isGroup: true,
+    status: "upcoming",
+    placements: [],
+    participants: [
+      { teamId: "der-zenix", groupLabel: "Group A", studentCodes: ["202", "201", "213"] },
+      { teamId: "der-zenix", groupLabel: "Group B", studentCodes: ["211", "212", "214"] },
+      { teamId: "der-zorvex", groupLabel: "Group A", studentCodes: ["210", "205", "204"] },
+      { teamId: "der-zorvex", groupLabel: "Group B", studentCodes: ["216", "217", "215"] },
     ],
   },
 ];

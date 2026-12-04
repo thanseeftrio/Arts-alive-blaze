@@ -208,7 +208,7 @@ export function Footer() {
               Results & Leaderboard
             </Link>
             <Link to="/competitions" className="block text-foreground/80 hover:text-primary">
-              All Competitions (19)
+              All Competitions
             </Link>
             <Link to="/students" className="block text-foreground/80 hover:text-primary">
               Student & Chest Lookup

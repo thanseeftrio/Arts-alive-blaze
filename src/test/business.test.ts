@@ -22,10 +22,10 @@ describe("Arts alive Blaze 8.0 fest rules & roster", () => {
     expect(state.students.filter((s) => s.zone === "lower")).toHaveLength(17);
   });
 
-  it("loads both houses (DER ZENIX & DER ZORVEX) and all 19 initial competitions", () => {
+  it("loads both houses (DER ZENIX & DER ZORVEX) and all 28 initial competitions", () => {
     const state = createInitialFestState();
     expect(state.teams.map((t) => t.name)).toEqual(["DER ZENIX", "DER ZORVEX"]);
-    expect(state.competitions).toHaveLength(19);
+    expect(state.competitions).toHaveLength(28);
   });
 
   it("calculates house standings and individual student points when results are published", () => {
