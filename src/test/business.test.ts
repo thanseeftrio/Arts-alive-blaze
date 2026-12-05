@@ -34,6 +34,11 @@ describe("Arts alive Blaze 8.0 fest rules & roster", () => {
     expect(state.teams.map((t) => t.name)).toEqual(["DER ZENIX", "DER ZORVEX"]);
     expect(state.competitions).toHaveLength(37);
     expect(state.competitions.filter((c) => c.section === "games")).toHaveLength(6);
+    const higherQuiz = state.competitions.find((c) => c.id === "higher-quiz")!;
+    expect(higherQuiz.participants).toEqual([
+      { teamId: "der-zenix", studentCodes: ["407", "404"] },
+      { teamId: "der-zorvex", studentCodes: ["408", "403"] },
+    ]);
   });
 
   it("calculates fixed 10/7/4 house standings and individual student points when results are published", () => {

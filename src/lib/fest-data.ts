@@ -576,7 +576,7 @@ export const INITIAL_COMPETITIONS: Competition[] = [
     status: "upcoming",
     placements: [],
     participants: [
-      { teamId: "der-zenix", studentCodes: [] },
+      { teamId: "der-zenix", studentCodes: ["407", "404"] },
       { teamId: "der-zorvex", studentCodes: ["408", "403"] },
     ],
   },
