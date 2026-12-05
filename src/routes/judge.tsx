@@ -395,7 +395,7 @@ function JudgePortalPage() {
           </div>
 
           <div className="mt-3 flex flex-wrap gap-1.5">
-            {(["all", "higher", "upper", "lower", "general"] as const).map((z) => (
+            {(["all", "higher", "upper", "lower", "kids", "general"] as const).map((z) => (
               <button
                 key={z}
                 type="button"

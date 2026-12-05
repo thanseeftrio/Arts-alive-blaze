@@ -1,8 +1,9 @@
 import { z } from "zod";
 
-export type ZoneId = "higher" | "upper" | "lower" | "general";
+export type ZoneId = "higher" | "upper" | "lower" | "kids" | "general";
 export type TeamId = "der-zenix" | "der-zorvex" | (string & {});
 export type ProgramStage = "off-stage" | "stage";
+export type EventSection = "arts" | "games";
 export type GradeId = "A+" | "A" | "B" | "C" | "none";
 
 export interface ZoneMeta {
@@ -55,6 +56,7 @@ export interface Competition {
   name: string;
   zone: ZoneId;
   stage: ProgramStage;
+  section?: EventSection | undefined;
   isGroup: boolean;
   participants: ParticipantGroup[];
   status: "upcoming" | "ongoing" | "published";
@@ -131,6 +133,13 @@ export const ZONES: ZoneMeta[] = [
     shortName: "Lower",
     codeRange: "201 – 217",
     description: "Rising young talents across foundational stage and off-stage competitions.",
+  },
+  {
+    id: "kids",
+    name: "Kids Zone",
+    shortName: "Kids",
+    codeRange: "101 – 107",
+    description: "Budding junior stars competing in Drawing, Single Song, Group Song, and Games.",
   },
   {
     id: "general",
@@ -359,6 +368,15 @@ export const INITIAL_STUDENTS: Student[] = [
   { code: "215", name: "Hiza Aleema", shortName: "Hiza", zone: "lower", teamId: "der-zorvex" },
   { code: "216", name: "Ayisha Hiba", shortName: "Ayisha Hiba", zone: "lower", teamId: "der-zorvex" },
   { code: "217", name: "Nafeesa Nahida", shortName: "Nahida", zone: "lower", teamId: "der-zorvex" },
+
+  // Kids Zone (101 - 107)
+  { code: "101", name: "Shafa", shortName: "Shafa", zone: "kids", teamId: "der-zorvex" },
+  { code: "102", name: "Shifa", shortName: "Shifa", zone: "kids", teamId: "der-zorvex" },
+  { code: "103", name: "Zama", shortName: "Zama", zone: "kids", teamId: "der-zenix" },
+  { code: "104", name: "Nuha", shortName: "Nuha", zone: "kids", teamId: "der-zorvex" },
+  { code: "105", name: "Zaifa", shortName: "Zaifa", zone: "kids", teamId: "der-zorvex" },
+  { code: "106", name: "Shaza", shortName: "Shaza", zone: "kids", teamId: "der-zenix" },
+  { code: "107", name: "Ayna", shortName: "Ayna", zone: "kids", teamId: "der-zenix" },
 ];
 
 export const INITIAL_COMPETITIONS: Competition[] = [
@@ -754,6 +772,139 @@ export const INITIAL_COMPETITIONS: Competition[] = [
       { teamId: "der-zorvex", groupLabel: "Group B", studentCodes: ["216", "217", "215"] },
     ],
   },
+
+  // ================= KIDS ZONE =================
+  {
+    id: "kids-drawing",
+    name: "Drawing",
+    zone: "kids",
+    stage: "off-stage",
+    isGroup: false,
+    status: "upcoming",
+    placements: [],
+    participants: [
+      { teamId: "der-zenix", studentCodes: ["107", "103", "106"] },
+      { teamId: "der-zorvex", studentCodes: ["105", "104", "101", "102"] },
+    ],
+  },
+  {
+    id: "kids-single-song",
+    name: "Single Song",
+    zone: "kids",
+    stage: "stage",
+    isGroup: false,
+    status: "upcoming",
+    placements: [],
+    participants: [
+      { teamId: "der-zenix", studentCodes: ["107", "103", "106"] },
+      { teamId: "der-zorvex", studentCodes: ["105", "104", "101", "102"] },
+    ],
+  },
+  {
+    id: "kids-group-song",
+    name: "Group Song",
+    zone: "kids",
+    stage: "stage",
+    isGroup: true,
+    status: "upcoming",
+    placements: [],
+    participants: [
+      { teamId: "der-zenix", studentCodes: ["107", "103", "106"] },
+      { teamId: "der-zorvex", studentCodes: ["105", "104", "101"] },
+    ],
+  },
+
+  // ================= GAMES SECTION (ADMIN ENTRY) =================
+  {
+    id: "games-higher-cup-shooting",
+    name: "Cup Shooting",
+    zone: "higher",
+    stage: "off-stage",
+    section: "games",
+    isGroup: false,
+    status: "upcoming",
+    placements: [],
+    participants: [
+      { teamId: "der-zenix", studentCodes: ["402", "404", "405", "407"] },
+      { teamId: "der-zorvex", studentCodes: ["401", "403", "406", "408"] },
+    ],
+  },
+  {
+    id: "games-higher-blind-ball",
+    name: "Blind Ball",
+    zone: "higher",
+    stage: "off-stage",
+    section: "games",
+    isGroup: false,
+    status: "upcoming",
+    placements: [],
+    participants: [
+      { teamId: "der-zenix", studentCodes: ["402", "404", "405", "407"] },
+      { teamId: "der-zorvex", studentCodes: ["401", "403", "406", "408"] },
+    ],
+  },
+  {
+    id: "games-upper-ball-shooting",
+    name: "Ball Shooting",
+    zone: "upper",
+    stage: "off-stage",
+    section: "games",
+    isGroup: false,
+    status: "upcoming",
+    placements: [],
+    participants: [
+      { teamId: "der-zenix", studentCodes: ["302", "303", "306", "309"] },
+      { teamId: "der-zorvex", studentCodes: ["301", "305", "307", "308"] },
+    ],
+  },
+  {
+    id: "games-upper-pyramid-game",
+    name: "Pyramid Game",
+    zone: "upper",
+    stage: "off-stage",
+    section: "games",
+    isGroup: false,
+    status: "upcoming",
+    placements: [],
+    participants: [
+      { teamId: "der-zenix", studentCodes: ["302", "303", "306", "309"] },
+      { teamId: "der-zorvex", studentCodes: ["301", "305", "307", "308"] },
+    ],
+  },
+  {
+    id: "games-lower-water-filling",
+    name: "Water Filling",
+    zone: "lower",
+    stage: "off-stage",
+    section: "games",
+    isGroup: false,
+    status: "upcoming",
+    placements: [],
+    participants: [
+      {
+        teamId: "der-zenix",
+        studentCodes: ["201", "202", "203", "206", "207", "211", "212", "213", "214"],
+      },
+      {
+        teamId: "der-zorvex",
+        studentCodes: ["204", "205", "208", "209", "210", "215", "216", "217"],
+      },
+    ],
+  },
+  {
+    id: "games-kids-naath-chair",
+    name: "Na'ath Chair",
+    zone: "kids",
+    stage: "off-stage",
+    section: "games",
+    isGroup: false,
+    status: "upcoming",
+    placements: [],
+    participants: [
+      { teamId: "der-zenix", studentCodes: ["107", "103", "106"] },
+      { teamId: "der-zorvex", studentCodes: ["105", "104", "101", "102"] },
+    ],
+  },
 ];
 
 export function createInitialFestState(): FestState {
@@ -790,7 +941,7 @@ export const upsertCompetitionSchema = z.object({
   passcode: z.string().min(1),
   id: z.string().trim().optional(),
   name: z.string().trim().min(2).max(100),
-  zone: z.enum(["higher", "upper", "lower", "general"]),
+  zone: z.enum(["higher", "upper", "lower", "kids", "general"]),
   stage: z.enum(["off-stage", "stage"]),
   isGroup: z.boolean(),
   participants: z.array(
@@ -807,7 +958,7 @@ export const upsertStudentSchema = z.object({
   code: z.string().trim().min(1).max(12),
   name: z.string().trim().min(2).max(100),
   shortName: z.string().trim().min(1).max(40),
-  zone: z.enum(["higher", "upper", "lower"]),
+  zone: z.enum(["higher", "upper", "lower", "kids"]),
   teamId: z.string().trim().nullable(),
 });
 
@@ -843,7 +994,7 @@ export function computeTeamStandings(state: FestState): TeamStanding[] {
       firstCount: 0,
       secondCount: 0,
       thirdCount: 0,
-      zonePoints: { higher: 0, upper: 0, lower: 0, general: 0 },
+      zonePoints: { higher: 0, upper: 0, lower: 0, kids: 0, general: 0 },
     });
   }
 
@@ -909,11 +1060,13 @@ export function computeStudentSummaries(state: FestState): StudentSummary[] {
   }
 
   for (const comp of state.competitions) {
-    for (const pg of comp.participants) {
-      for (const code of pg.studentCodes) {
-        const s = summaryMap.get(code);
-        if (s && !s.registeredEvents.some((e) => e.competition.id === comp.id)) {
-          s.registeredEvents.push({ competition: comp, groupLabel: pg.groupLabel });
+    if (comp.section !== "games") {
+      for (const pg of comp.participants) {
+        for (const code of pg.studentCodes) {
+          const s = summaryMap.get(code);
+          if (s && !s.registeredEvents.some((e) => e.competition.id === comp.id)) {
+            s.registeredEvents.push({ competition: comp, groupLabel: pg.groupLabel });
+          }
         }
       }
     }
@@ -991,6 +1144,7 @@ function computeStageCategoryChampion(
   for (const comp of state.competitions) {
     if (comp.status !== "published") continue;
     if (comp.isGroup) continue;
+    if (comp.section === "games") continue;
     if (comp.zone !== zone || comp.stage !== stage) continue;
 
     for (const win of comp.placements) {
@@ -1036,7 +1190,7 @@ function computeStageCategoryChampion(
 }
 
 export function computeZoneChampions(state: FestState): ZoneChampionPair[] {
-  const studentZones: Array<Exclude<ZoneId, "general">> = ["higher", "upper", "lower"];
+  const studentZones: Array<Exclude<ZoneId, "general">> = ["higher", "upper", "lower", "kids"];
   return studentZones.map((zone) => ({
     zone,
     zoneName: getZoneLabel(zone),

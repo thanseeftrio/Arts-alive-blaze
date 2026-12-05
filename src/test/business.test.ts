@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { POSTER_THEMES } from "@/components/poster-generator";
 import { business, filterProjects, services } from "@/lib/business";
 import {
   calculateSuggestedPoints,
@@ -13,23 +14,26 @@ import {
 } from "@/lib/fest-data";
 
 describe("Arts alive Blaze 8.0 fest rules & roster", () => {
-  it("exposes official Arts alive Blaze 8.0 metadata and zones", () => {
+  it("exposes official Arts alive Blaze 8.0 metadata, zones, and 8 poster color themes", () => {
     expect(business.name).toBe("Arts alive — Blaze 8.0");
-    expect(services.map((s) => s.id)).toEqual(["higher", "upper", "lower", "general"]);
+    expect(services.map((s) => s.id)).toEqual(["higher", "upper", "lower", "kids", "general"]);
+    expect(POSTER_THEMES).toHaveLength(8);
   });
 
-  it("loads all 34 students across Higher, Upper, and Lower zones", () => {
+  it("loads all 41 students across Higher, Upper, Lower, and Kids zones", () => {
     const state = createInitialFestState();
-    expect(state.students).toHaveLength(34);
+    expect(state.students).toHaveLength(41);
     expect(state.students.filter((s) => s.zone === "higher")).toHaveLength(8);
     expect(state.students.filter((s) => s.zone === "upper")).toHaveLength(9);
     expect(state.students.filter((s) => s.zone === "lower")).toHaveLength(17);
+    expect(state.students.filter((s) => s.zone === "kids")).toHaveLength(7);
   });
 
-  it("loads both houses (DER ZENIX & DER ZORVEX) and all 28 initial competitions", () => {
+  it("loads both houses (DER ZENIX & DER ZORVEX) and all 37 initial competitions (including Kids Zone & Games)", () => {
     const state = createInitialFestState();
     expect(state.teams.map((t) => t.name)).toEqual(["DER ZENIX", "DER ZORVEX"]);
-    expect(state.competitions).toHaveLength(28);
+    expect(state.competitions).toHaveLength(37);
+    expect(state.competitions.filter((c) => c.section === "games")).toHaveLength(6);
   });
 
   it("calculates fixed 10/7/4 house standings and individual student points when results are published", () => {

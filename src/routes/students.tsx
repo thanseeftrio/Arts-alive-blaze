@@ -107,7 +107,8 @@ function StudentsPage() {
         </div>
         <p className="max-w-md text-sm text-muted-foreground">
           Enter your Chest Number (e.g. <strong>402</strong>, <strong>301</strong>,{" "}
-          <strong>201</strong>) or click any card to view registered competitions and prizes won.
+          <strong>201</strong>, <strong>101</strong>) or click any card to view registered
+          competitions and prizes won.
         </p>
       </div>
 
@@ -119,7 +120,7 @@ function StudentsPage() {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search by Chest Number (201–408) or Student Name..."
+            placeholder="Search by Chest Number (101–408) or Student Name..."
             className="w-full rounded-full border border-primary/35 bg-card py-3.5 pl-12 pr-5 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
           />
         </div>
@@ -131,6 +132,7 @@ function StudentsPage() {
               { id: "higher", label: "Higher (401–408)" },
               { id: "upper", label: "Upper (301–309)" },
               { id: "lower", label: "Lower (201–217)" },
+              { id: "kids", label: "Kids (101–107)" },
             ] as const
           ).map((z) => (
             <Button

@@ -5,6 +5,8 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Gamepad2,
+  Image as ImageIcon,
   Lock,
   LogOut,
   Palette,
@@ -22,6 +24,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
+import { PosterGenerator } from "@/components/poster-generator";
 import { Button } from "@/components/ui/button";
 import {
   adminPublishResultClient,
@@ -43,7 +46,6 @@ import {
   getEvaluatableEntries,
   getZoneLabel,
   type Competition,
-  type ProgramStage,
   type ZoneId,
 } from "@/lib/fest-data";
 import { useFestData } from "@/lib/use-fest";
@@ -114,15 +116,22 @@ function AdminDashboardPage() {
   const [passwordInput, setPasswordInput] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<"results" | "call-list" | "overview">("results");
+  const [activeTab, setActiveTab] = useState<"results" | "call-list" | "posters" | "overview">(
+    "results",
+  );
   const [zoneFilter, setZoneFilter] = useState<ZoneId | "all">("all");
-  const [stageFilter, setStageFilter] = useState<ProgramStage | "all">("all");
+  const [typeFilter, setTypeFilter] = useState<"all" | "off-stage" | "stage" | "games">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCompId, setSelectedCompId] = useState<string>(
     state.competitions[0]?.id ?? "",
   );
 
-  // Off-Stage Admin Score Entry state
+  // Off-Stage & Games Admin Entry Mode: "podium" (quick 1st/2nd/3rd picker) or "marks" (/10 sheet)
+  const [entryMode, setEntryMode] = useState<"podium" | "marks">("podium");
+  const [quickFirstKey, setQuickFirstKey] = useState("");
+  const [quickSecondKey, setQuickSecondKey] = useState("");
+  const [quickThirdKey, setQuickThirdKey] = useState("");
+
   const [offstageMarks, setOffstageMarks] = useState<Record<string, string>>({});
   const [notesInput, setNotesInput] = useState("");
   const [actionBusy, setActionBusy] = useState<
@@ -130,7 +139,6 @@ function AdminDashboardPage() {
   >(null);
   const [announcementInput, setAnnouncementInput] = useState(state.announcement);
 
-  // Interactive on-screen attendance checkboxes for Call List
   const [presentMap, setPresentMap] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
@@ -175,6 +183,12 @@ function AdminDashboardPage() {
   useEffect(() => {
     setNotesInput(selectedAdminResult?.notes ?? "");
     if (!selectedComp || selectedComp.stage !== "off-stage") return;
+
+    // Default to Quick Podium Picker for Games, or either mode cleanly
+    setEntryMode(selectedComp.section === "games" ? "podium" : "podium");
+    setQuickFirstKey("");
+    setQuickSecondKey("");
+    setQuickThirdKey("");
 
     if (selectedAdminResult?.breakdown && selectedAdminResult.breakdown.length > 0) {
       const populated: Record<string, string> = {};
@@ -239,25 +253,56 @@ function AdminDashboardPage() {
     if (!session || !selectedComp || selectedComp.stage !== "off-stage") return;
 
     const prepared: JudgeScoreInput[] = [];
-    for (const entry of selectedEntries) {
-      const raw = (offstageMarks[entry.entryKey] ?? "").trim();
-      if (raw === "") {
-        toast.error(`Please enter marks (0–10) for ${entry.label} (enter 0 if absent).`);
+
+    if (entryMode === "podium") {
+      if (!quickFirstKey) {
+        toast.error("Please select at least the 1st Place winner.");
         return;
       }
-      const num = Number(raw);
-      if (Number.isNaN(num) || num < 0 || num > 10) {
-        toast.error(`Invalid mark "${raw}" for ${entry.label}. Marks must be between 0 and 10.`);
+      const chosen = [quickFirstKey, quickSecondKey, quickThirdKey].filter(Boolean);
+      if (new Set(chosen).size !== chosen.length) {
+        toast.error(
+          "Each podium place should select a different participant (or switch to Marks Sheet mode for exact ties).",
+        );
         return;
       }
-      prepared.push({
-        entryKey: entry.entryKey,
-        label: entry.label,
-        studentCode: entry.studentCode,
-        studentCodes: entry.studentCodes,
-        teamId: entry.teamId,
-        mark: Math.round(num * 100) / 100,
-      });
+
+      for (const entry of selectedEntries) {
+        let mark = 0;
+        if (entry.entryKey === quickFirstKey) mark = 10;
+        else if (quickSecondKey && entry.entryKey === quickSecondKey) mark = 8;
+        else if (quickThirdKey && entry.entryKey === quickThirdKey) mark = 6;
+
+        prepared.push({
+          entryKey: entry.entryKey,
+          label: entry.label,
+          studentCode: entry.studentCode,
+          studentCodes: entry.studentCodes,
+          teamId: entry.teamId,
+          mark,
+        });
+      }
+    } else {
+      for (const entry of selectedEntries) {
+        const raw = (offstageMarks[entry.entryKey] ?? "").trim();
+        if (raw === "") {
+          toast.error(`Please enter marks (0–10) for ${entry.label} (enter 0 if absent).`);
+          return;
+        }
+        const num = Number(raw);
+        if (Number.isNaN(num) || num < 0 || num > 10) {
+          toast.error(`Invalid mark "${raw}" for ${entry.label}. Marks must be between 0 and 10.`);
+          return;
+        }
+        prepared.push({
+          entryKey: entry.entryKey,
+          label: entry.label,
+          studentCode: entry.studentCode,
+          studentCodes: entry.studentCodes,
+          teamId: entry.teamId,
+          mark: Math.round(num * 100) / 100,
+        });
+      }
     }
 
     setActionBusy("save");
@@ -274,7 +319,7 @@ function AdminDashboardPage() {
         `Saved "${selectedComp.name}" in Admin Dashboard! Review winners & tap Publish Live when ready.`,
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to save Off-Stage scores");
+      toast.error(err instanceof Error ? err.message : "Failed to save Off-Stage result");
     } finally {
       setActionBusy(null);
     }
@@ -285,7 +330,7 @@ function AdminDashboardPage() {
     if (
       typeof window !== "undefined" &&
       !window.confirm(
-        `Reset "${selectedComp.name}" so you can re-edit its marks? (If already published, it will also be unpublished until you save & publish again.)`,
+        `Reset "${selectedComp.name}" so you can re-edit its winners? (If already published, it will also be unpublished until you save & publish again.)`,
       )
     ) {
       return;
@@ -301,12 +346,15 @@ function AdminDashboardPage() {
       const blank: Record<string, string> = {};
       for (const e of selectedEntries) blank[e.entryKey] = "";
       setOffstageMarks(blank);
+      setQuickFirstKey("");
+      setQuickSecondKey("");
+      setQuickThirdKey("");
       setNotesInput("");
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["admin-dashboard"] }),
         queryClient.invalidateQueries({ queryKey: ["fest-data"] }),
       ]);
-      toast.success(`Reset "${selectedComp.name}" — unlocked for fresh mark entry!`);
+      toast.success(`Reset "${selectedComp.name}" — unlocked for fresh entry!`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Reset failed");
     } finally {
@@ -433,8 +481,8 @@ function AdminDashboardPage() {
             Organizer Command Desk
           </h1>
           <p className="mt-2 text-center text-sm text-muted-foreground">
-            Sign in with your Chief Organizer email and password to enter Off-Stage scores,
-            generate Stage Code Letters, print Call Lists, and publish live results.
+            Sign in with your Chief Organizer email and password to enter Off-Stage & Games
+            results, generate Stage Code Letters, print Call Lists, and export HD posters.
           </p>
 
           <form onSubmit={handleLogin} className="mt-6 space-y-4">
@@ -489,6 +537,10 @@ function AdminDashboardPage() {
   }
 
   const totalComps = state.competitions.length;
+  const stageCount = state.competitions.filter((c) => c.stage === "stage").length;
+  const gamesCount = state.competitions.filter((c) => c.section === "games").length;
+  const offstageArtsCount = totalComps - stageCount - gamesCount;
+
   const readyCount = Object.values(adminResults).filter(
     (r) => r.judgeLocked && !r.published,
   ).length;
@@ -500,7 +552,11 @@ function AdminDashboardPage() {
 
   const filteredComps = state.competitions.filter((c) => {
     if (zoneFilter !== "all" && c.zone !== zoneFilter) return false;
-    if (stageFilter !== "all" && c.stage !== stageFilter) return false;
+    if (typeFilter === "games" && c.section !== "games") return false;
+    if (typeFilter === "stage" && c.stage !== "stage") return false;
+    if (typeFilter === "off-stage" && (c.stage !== "off-stage" || c.section === "games")) {
+      return false;
+    }
     if (!searchQuery.trim()) return true;
     return c.name.toLowerCase().includes(searchQuery.toLowerCase());
   });
@@ -509,9 +565,10 @@ function AdminDashboardPage() {
     ? buildCallListRows(selectedComp, state, selectedCodeMap)
     : [];
 
-  // Live preview of Off-Stage top 3 while typing
   const offstagePreview =
-    selectedComp?.stage === "off-stage" && !selectedAdminResult?.savedInAdmin
+    selectedComp?.stage === "off-stage" &&
+    !selectedAdminResult?.savedInAdmin &&
+    entryMode === "marks"
       ? selectedEntries
           .map((entry) => {
             const val = Number(offstageMarks[entry.entryKey]);
@@ -539,7 +596,8 @@ function AdminDashboardPage() {
                 {supabaseConnected ? "Realtime Broadcast Active" : "Connecting Realtime..."}
               </span>
               <span className="inline-flex items-center gap-1 rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
-                <Lock className="h-3 w-3 text-primary" /> Stage Judges Locked · Off-Stage Admin Entry
+                <Lock className="h-3 w-3 text-primary" /> Stage Judges Locked · Off-Stage & Games
+                Admin Entry
               </span>
             </div>
             <h1 className="font-display mt-2 text-4xl uppercase sm:text-5xl">
@@ -571,8 +629,7 @@ function AdminDashboardPage() {
             </span>
             <p className="font-display mt-1 text-3xl text-foreground">{totalComps}</p>
             <span className="text-xs text-muted-foreground">
-              {state.competitions.filter((c) => c.stage === "stage").length} Stage ·{" "}
-              {state.competitions.filter((c) => c.stage === "off-stage").length} Off-Stage
+              {stageCount} Stage · {offstageArtsCount} Off-Stage · {gamesCount} Games
             </span>
           </div>
 
@@ -623,14 +680,21 @@ function AdminDashboardPage() {
             variant={activeTab === "call-list" ? "default" : "outline"}
             onClick={() => setActiveTab("call-list")}
           >
-            <ClipboardList className="mr-1.5 h-4 w-4" /> Call Lists, Code Letters & Print
+            <ClipboardList className="mr-1.5 h-4 w-4" /> Call Lists & Code Letters
+          </Button>
+          <Button
+            className="rounded-full"
+            variant={activeTab === "posters" ? "default" : "outline"}
+            onClick={() => setActiveTab("posters")}
+          >
+            <ImageIcon className="mr-1.5 h-4 w-4" /> Poster Studio
           </Button>
           <Button
             className="rounded-full"
             variant={activeTab === "overview" ? "default" : "outline"}
             onClick={() => setActiveTab("overview")}
           >
-            <Users className="mr-1.5 h-4 w-4" /> Champions, Roster & Banner
+            <Users className="mr-1.5 h-4 w-4" /> Champions, Roster ({state.students.length}) & Banner
           </Button>
         </div>
       </div>
@@ -653,21 +717,22 @@ function AdminDashboardPage() {
               />
             </div>
 
-            {/* Stage vs Off-Stage quick toggle */}
-            <div className="mt-3 flex gap-1.5">
+            {/* Section quick toggle */}
+            <div className="mt-3 grid grid-cols-4 gap-1">
               {(
                 [
-                  { id: "all", label: "All (28)" },
+                  { id: "all", label: "All" },
                   { id: "off-stage", label: "Off-Stage" },
                   { id: "stage", label: "Stage" },
+                  { id: "games", label: "Games" },
                 ] as const
               ).map((st) => (
                 <button
                   key={st.id}
                   type="button"
-                  onClick={() => setStageFilter(st.id)}
-                  className={`flex-1 rounded-xl py-1.5 text-xs font-semibold ${
-                    stageFilter === st.id
+                  onClick={() => setTypeFilter(st.id)}
+                  className={`rounded-xl py-1.5 text-[11px] font-semibold ${
+                    typeFilter === st.id
                       ? "border border-primary/40 bg-secondary text-foreground"
                       : "border border-border/50 text-muted-foreground hover:text-foreground"
                   }`}
@@ -678,7 +743,7 @@ function AdminDashboardPage() {
             </div>
 
             <div className="mt-2.5 flex flex-wrap gap-1.5">
-              {(["all", "higher", "upper", "lower", "general"] as const).map((z) => (
+              {(["all", "higher", "upper", "lower", "kids", "general"] as const).map((z) => (
                 <button
                   key={z}
                   type="button"
@@ -720,7 +785,12 @@ function AdminDashboardPage() {
                     <div className="min-w-0 pr-2">
                       <p className="truncate font-semibold">{c.name}</p>
                       <span className="text-xs text-muted-foreground">
-                        {getZoneLabel(c.zone)} · {c.stage === "stage" ? "Stage" : "Off-Stage"}
+                        {getZoneLabel(c.zone)} ·{" "}
+                        {c.section === "games"
+                          ? "Games"
+                          : c.stage === "stage"
+                            ? "Stage"
+                            : "Off-Stage"}
                         {codesDone ? " · Codes ✓" : ""}
                       </span>
                     </div>
@@ -757,11 +827,16 @@ function AdminDashboardPage() {
                     <span className="rounded-full bg-primary/15 px-3 py-1 text-xs font-semibold text-primary">
                       {getZoneLabel(selectedComp.zone)}
                     </span>
-                    <span className="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
-                      {selectedComp.stage === "stage" ? "Stage Program (Judge Portal)" : "Off-Stage (Admin Entry)"}
-                    </span>
-                    <span className="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
-                      {selectedComp.isGroup ? "Group Ensemble" : "Individual"}
+                    <span className="inline-flex items-center gap-1 rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
+                      {selectedComp.section === "games" ? (
+                        <>
+                          <Gamepad2 className="h-3.5 w-3.5 text-primary" /> Games Arena (Admin Entry)
+                        </>
+                      ) : selectedComp.stage === "stage" ? (
+                        "Stage Program (Judge Portal)"
+                      ) : (
+                        "Off-Stage (Admin Entry)"
+                      )}
                     </span>
                   </div>
                   <h2 className="font-display mt-3 text-4xl uppercase sm:text-5xl">
@@ -780,7 +855,7 @@ function AdminDashboardPage() {
                         className="rounded-full border-destructive/40 text-destructive hover:bg-destructive hover:text-white"
                       >
                         <RotateCcw className="mr-1.5 h-4 w-4" />
-                        {actionBusy === "reset" ? "Resetting..." : "Reset Off-Stage Event"}
+                        {actionBusy === "reset" ? "Resetting..." : "Reset Event"}
                       </Button>
                     )}
 
@@ -788,84 +863,178 @@ function AdminDashboardPage() {
                     type="button"
                     variant="outline"
                     className="rounded-full"
+                    onClick={() => setActiveTab("posters")}
+                  >
+                    <ImageIcon className="mr-1.5 h-4 w-4 text-primary" /> Poster Studio
+                  </Button>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="rounded-full"
                     onClick={() => setActiveTab("call-list")}
                   >
-                    <ClipboardList className="mr-1.5 h-4 w-4 text-primary" /> Call List & Codes
+                    <ClipboardList className="mr-1.5 h-4 w-4 text-primary" /> Call List
                   </Button>
                 </div>
               </div>
 
-              {/* ====== CASE A: OFF-STAGE ADMIN ENTRY FORM (when not saved yet) ====== */}
+              {/* ====== CASE A: OFF-STAGE & GAMES ADMIN ENTRY FORM ====== */}
               {selectedComp.stage === "off-stage" && !selectedAdminResult?.savedInAdmin ? (
                 <form onSubmit={handleSaveOffstageScores} className="mt-6 space-y-6">
-                  <div className="flex items-start gap-3 rounded-2xl border border-primary/30 bg-primary/10 p-4 text-xs sm:text-sm text-foreground">
-                    <Palette className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
-                    <div>
-                      <p className="font-semibold text-primary">
-                        Off-Stage Direct Mark Entry (Out of 10)
-                      </p>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        Enter the evaluated marks (0 to 10) for each participant below (enter{" "}
-                        <strong>0</strong> if absent). Tapping <strong>Save in Admin</strong>{" "}
-                        automatically nominates <strong>1st (10 pts), 2nd (7 pts), and 3rd (4 pts)</strong>{" "}
-                        and stages it privately in your dashboard before you tap{" "}
-                        <strong>Publish Live</strong>.
-                      </p>
+                  {/* Entry Mode Switcher */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/30 bg-primary/10 p-4">
+                    <div className="flex items-center gap-2.5">
+                      {selectedComp.section === "games" ? (
+                        <Gamepad2 className="h-5 w-5 text-primary" />
+                      ) : (
+                        <Palette className="h-5 w-5 text-primary" />
+                      )}
+                      <div>
+                        <p className="text-sm font-semibold text-primary">
+                          {selectedComp.section === "games"
+                            ? "Games Result Entry (1st = 10, 2nd = 7, 3rd = 4 pts)"
+                            : "Off-Stage Result Entry (1st = 10, 2nd = 7, 3rd = 4 pts)"}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Choose Quick 1st/2nd/3rd Winner Picker or Full Marks (/10) Sheet.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex rounded-full border border-border bg-card p-1">
+                      <button
+                        type="button"
+                        onClick={() => setEntryMode("podium")}
+                        className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                          entryMode === "podium"
+                            ? "bg-primary text-primary-foreground"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        Quick Podium Picker
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEntryMode("marks")}
+                        className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                          entryMode === "marks"
+                            ? "bg-primary text-primary-foreground"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        Marks Sheet (/10)
+                      </button>
                     </div>
                   </div>
 
-                  <div className="space-y-3">
-                    {selectedEntries.map((entry, idx) => (
-                      <div
-                        key={entry.entryKey}
-                        className="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-background/60 p-4 sm:flex-row sm:items-center"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-mono text-muted-foreground">
-                              #{idx + 1}
-                            </span>
-                            {entry.chestCode && (
-                              <span className="rounded-lg bg-primary/15 px-2.5 py-0.5 font-mono text-xs font-bold text-primary">
-                                Chest #{entry.chestCode}
+                  {entryMode === "podium" ? (
+                    <div className="grid gap-4 md:grid-cols-3">
+                      {(
+                        [
+                          {
+                            place: 1,
+                            title: "🥇 1st Place (+10 pts)",
+                            val: quickFirstKey,
+                            setVal: setQuickFirstKey,
+                            req: true,
+                          },
+                          {
+                            place: 2,
+                            title: "🥈 2nd Place (+7 pts)",
+                            val: quickSecondKey,
+                            setVal: setQuickSecondKey,
+                            req: false,
+                          },
+                          {
+                            place: 3,
+                            title: "🥉 3rd Place (+4 pts)",
+                            val: quickThirdKey,
+                            setVal: setQuickThirdKey,
+                            req: false,
+                          },
+                        ] as const
+                      ).map((slot) => (
+                        <div
+                          key={slot.place}
+                          className="rounded-2xl border border-border bg-background/60 p-5"
+                        >
+                          <label className="block font-display text-xl uppercase text-primary">
+                            {slot.title}
+                          </label>
+                          <select
+                            required={slot.req}
+                            value={slot.val}
+                            onChange={(e) => slot.setVal(e.target.value)}
+                            className="mt-3 w-full rounded-xl border border-border bg-card px-3.5 py-3 text-sm text-foreground focus:border-primary focus:outline-none"
+                          >
+                            <option value="">
+                              {slot.req ? "Select 1st Place Winner..." : "None / Not Awarded"}
+                            </option>
+                            {selectedEntries.map((entry) => (
+                              <option key={entry.entryKey} value={entry.entryKey}>
+                                {entry.chestCode ? `#${entry.chestCode} — ` : ""}
+                                {entry.label} ({entry.teamName})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {selectedEntries.map((entry, idx) => (
+                        <div
+                          key={entry.entryKey}
+                          className="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-background/60 p-4 sm:flex-row sm:items-center"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-mono text-muted-foreground">
+                                #{idx + 1}
                               </span>
-                            )}
-                            <span className="rounded-full border border-border px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
-                              {entry.teamName}
-                            </span>
-                          </div>
-                          <p className="mt-1 text-base font-bold text-foreground">
-                            {entry.label}
-                          </p>
-                          {entry.memberNames && entry.memberNames.length > 0 && (
-                            <p className="mt-0.5 text-xs text-muted-foreground">
-                              Members: {entry.memberNames.join(" · ")}
+                              {entry.chestCode && (
+                                <span className="rounded-lg bg-primary/15 px-2.5 py-0.5 font-mono text-xs font-bold text-primary">
+                                  Chest #{entry.chestCode}
+                                </span>
+                              )}
+                              <span className="rounded-full border border-border px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
+                                {entry.teamName}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-base font-bold text-foreground">
+                              {entry.label}
                             </p>
-                          )}
-                        </div>
+                            {entry.memberNames && entry.memberNames.length > 0 && (
+                              <p className="mt-0.5 text-xs text-muted-foreground">
+                                Members: {entry.memberNames.join(" · ")}
+                              </p>
+                            )}
+                          </div>
 
-                        <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
-                          <input
-                            type="number"
-                            step="0.1"
-                            min="0"
-                            max="10"
-                            required
-                            value={offstageMarks[entry.entryKey] ?? ""}
-                            onChange={(e) =>
-                              setOffstageMarks((prev) => ({
-                                ...prev,
-                                [entry.entryKey]: e.target.value,
-                              }))
-                            }
-                            placeholder="0 - 10"
-                            className="w-28 rounded-xl border border-primary/40 bg-card px-3.5 py-2.5 text-right font-display text-2xl text-primary focus:border-primary focus:outline-none"
-                          />
-                          <span className="font-display text-lg text-muted-foreground">/ 10</span>
+                          <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
+                            <input
+                              type="number"
+                              step="0.1"
+                              min="0"
+                              max="10"
+                              required
+                              value={offstageMarks[entry.entryKey] ?? ""}
+                              onChange={(e) =>
+                                setOffstageMarks((prev) => ({
+                                  ...prev,
+                                  [entry.entryKey]: e.target.value,
+                                }))
+                              }
+                              placeholder="0 - 10"
+                              className="w-28 rounded-xl border border-primary/40 bg-card px-3.5 py-2.5 text-right font-display text-2xl text-primary focus:border-primary focus:outline-none"
+                            />
+                            <span className="font-display text-lg text-muted-foreground">/ 10</span>
+                          </div>
                         </div>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
 
                   {offstagePreview.length > 0 && (
                     <div className="rounded-2xl border border-border bg-background/40 p-4">
@@ -908,15 +1077,13 @@ function AdminDashboardPage() {
                       className="rounded-full px-8 py-5 font-bold shadow-lg"
                     >
                       <Save className="mr-2 h-4 w-4" />
-                      {actionBusy === "save"
-                        ? "Saving to Admin..."
-                        : "Save Off-Stage Result in Admin"}
+                      {actionBusy === "save" ? "Saving to Admin..." : "Save Result in Admin"}
                     </Button>
                   </div>
                 </form>
               ) : (
                 <>
-                  {/* ====== CASE B: STAGE JUDGE TRACKER (only shown for Stage events) ====== */}
+                  {/* ====== CASE B: STAGE JUDGE TRACKER ====== */}
                   {selectedComp.stage === "stage" && (
                     <div className="mt-6 grid gap-4 sm:grid-cols-2">
                       <div
@@ -1006,7 +1173,7 @@ function AdminDashboardPage() {
                             <Lock className="h-4 w-4 text-primary" />
                             <h3 className="text-xs font-bold uppercase tracking-widest text-primary">
                               {selectedComp.stage === "off-stage"
-                                ? "Saved Off-Stage Winners (Tap Reset Above to Re-Edit)"
+                                ? "Saved Winners (Tap Reset Event Above to Re-Edit)"
                                 : "Auto-Nominated Stage Winners (Tamper-Locked · Judge Verified)"}
                             </h3>
                           </div>
@@ -1043,10 +1210,9 @@ function AdminDashboardPage() {
                                 </p>
                                 <p className="text-xs text-muted-foreground">
                                   {tm?.name ?? ""}
-                                  {typeof win.avgMark === "number"
-                                    ? selectedComp.stage === "stage"
-                                      ? ` · Avg ${win.avgMark}/10 (J1: ${win.j1Mark}, J2: ${win.j2Mark})`
-                                      : ` · Score ${win.avgMark}/10`
+                                  {selectedComp.stage === "stage" &&
+                                  typeof win.avgMark === "number"
+                                    ? ` · Avg ${win.avgMark}/10 (J1: ${win.j1Mark}, J2: ${win.j2Mark})`
                                     : ""}
                                 </p>
                               </div>
@@ -1055,76 +1221,62 @@ function AdminDashboardPage() {
                         </div>
                       </div>
 
-                      {/* Score Breakdown Table */}
-                      <div className="overflow-hidden rounded-2xl border border-border bg-background/50">
-                        <div className="border-b border-border px-5 py-3">
-                          <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                            {selectedComp.stage === "stage"
-                              ? "Complete Dual-Judge Score Sheet (Out of 10)"
-                              : "Saved Off-Stage Score Sheet (Out of 10)"}
-                          </h3>
-                        </div>
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-left text-sm">
-                            <thead className="border-b border-border bg-card/70 text-xs uppercase text-muted-foreground">
-                              <tr>
-                                <th className="px-4 py-3">Rank</th>
-                                <th className="px-4 py-3">Contestant / Entry</th>
-                                {selectedComp.stage === "stage" && (
-                                  <>
-                                    <th className="px-4 py-3 text-right">Judge 1</th>
-                                    <th className="px-4 py-3 text-right">Judge 2</th>
-                                  </>
-                                )}
-                                <th className="px-4 py-3 text-right">
-                                  {selectedComp.stage === "stage" ? "Average (/10)" : "Marks (/10)"}
-                                </th>
-                                <th className="px-4 py-3 text-right">Fest Points</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-border/60">
-                              {selectedAdminResult.breakdown.map((row) => (
-                                <tr key={row.entryKey}>
-                                  <td className="px-4 py-3 font-mono font-bold text-primary">
-                                    {row.rank <= 3
-                                      ? `#${row.rank}`
-                                      : row.rank < 999
-                                        ? `#${row.rank}`
-                                        : "—"}
-                                  </td>
-                                  <td className="px-4 py-3 font-medium">
-                                    {selectedCodeMap?.[row.entryKey] ? (
-                                      <span className="mr-2 rounded bg-primary/20 px-1.5 py-0.5 font-mono text-xs font-bold text-primary">
-                                        Code {selectedCodeMap[row.entryKey]}
-                                      </span>
-                                    ) : null}
-                                    {row.studentCode ? `#${row.studentCode} — ` : ""}
-                                    {row.label}
-                                  </td>
-                                  {selectedComp.stage === "stage" && (
-                                    <>
-                                      <td className="px-4 py-3 text-right font-mono">
-                                        {row.j1Mark}
-                                      </td>
-                                      <td className="px-4 py-3 text-right font-mono">
-                                        {row.j2Mark}
-                                      </td>
-                                    </>
-                                  )}
-                                  <td className="px-4 py-3 text-right font-mono font-bold text-primary">
-                                    {row.avgMark}
-                                  </td>
-                                  <td className="px-4 py-3 text-right font-display text-base text-emerald-400">
-                                    {row.points > 0 ? `+${row.points}` : "0"}
-                                  </td>
+                      {/* Score Breakdown Table (for Stage or Marks-entered events) */}
+                      {selectedComp.stage === "stage" && (
+                        <div className="overflow-hidden rounded-2xl border border-border bg-background/50">
+                          <div className="border-b border-border px-5 py-3">
+                            <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                              Complete Dual-Judge Score Sheet (Out of 10)
+                            </h3>
+                          </div>
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left text-sm">
+                              <thead className="border-b border-border bg-card/70 text-xs uppercase text-muted-foreground">
+                                <tr>
+                                  <th className="px-4 py-3">Rank</th>
+                                  <th className="px-4 py-3">Contestant / Entry</th>
+                                  <th className="px-4 py-3 text-right">Judge 1</th>
+                                  <th className="px-4 py-3 text-right">Judge 2</th>
+                                  <th className="px-4 py-3 text-right">Average (/10)</th>
+                                  <th className="px-4 py-3 text-right">Fest Points</th>
                                 </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                              </thead>
+                              <tbody className="divide-y divide-border/60">
+                                {selectedAdminResult.breakdown.map((row) => (
+                                  <tr key={row.entryKey}>
+                                    <td className="px-4 py-3 font-mono font-bold text-primary">
+                                      {row.rank <= 3
+                                        ? `#${row.rank}`
+                                        : row.rank < 999
+                                          ? `#${row.rank}`
+                                          : "—"}
+                                    </td>
+                                    <td className="px-4 py-3 font-medium">
+                                      {selectedCodeMap?.[row.entryKey] ? (
+                                        <span className="mr-2 rounded bg-primary/20 px-1.5 py-0.5 font-mono text-xs font-bold text-primary">
+                                          Code {selectedCodeMap[row.entryKey]}
+                                        </span>
+                                      ) : null}
+                                      {row.studentCode ? `#${row.studentCode} — ` : ""}
+                                      {row.label}
+                                    </td>
+                                    <td className="px-4 py-3 text-right font-mono">{row.j1Mark}</td>
+                                    <td className="px-4 py-3 text-right font-mono">{row.j2Mark}</td>
+                                    <td className="px-4 py-3 text-right font-mono font-bold text-primary">
+                                      {row.avgMark}
+                                    </td>
+                                    <td className="px-4 py-3 text-right font-display text-base text-emerald-400">
+                                      {row.points > 0 ? `+${row.points}` : "0"}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
                         </div>
-                      </div>
+                      )}
 
-                      {/* Save vs Publish Action Bar */}
+                      {/* Save vs Publish + Generate Poster Action Bar */}
                       <div className="rounded-2xl border border-border bg-background/50 p-5">
                         <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                           Optional Result Remark (shown on public result card when published)
@@ -1138,11 +1290,15 @@ function AdminDashboardPage() {
                         />
 
                         <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
-                          <p className="max-w-md text-xs text-muted-foreground">
-                            <strong>Save in Admin</strong> stores privately in this dashboard.{" "}
-                            <strong>Publish Live to Audience</strong> broadcasts instantaneously to
-                            all audience phones & laptops without any page refresh.
-                          </p>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => setActiveTab("posters")}
+                            className="rounded-full"
+                          >
+                            <ImageIcon className="mr-2 h-4 w-4 text-primary" /> Generate Result
+                            Poster
+                          </Button>
 
                           <div className="flex flex-wrap items-center gap-3">
                             <Button
@@ -1180,10 +1336,9 @@ function AdminDashboardPage() {
             </section>
           )}
 
-          {/* ================= TAB 2: COMPETITION CALL LIST, RANDOM CODE LETTERS & PRINT ================= */}
+          {/* ================= TAB 2: CALL LIST, RANDOM CODE LETTERS & PRINT ================= */}
           {activeTab === "call-list" && selectedComp && (
             <section className="print-call-sheet rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xl">
-              {/* Action bar (hidden when printing) */}
               <div className="no-print mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-border pb-5">
                 <div>
                   <span className="text-xs font-bold uppercase tracking-widest text-primary">
@@ -1201,11 +1356,6 @@ function AdminDashboardPage() {
                     disabled={actionBusy !== null || anyJudgeSubmittedForSelected}
                     onClick={handleGenerateCodeLetters}
                     className="rounded-full px-5 py-5 font-semibold"
-                    title={
-                      anyJudgeSubmittedForSelected
-                        ? "Code Letters are locked once a judge has submitted scores"
-                        : "Randomly assign A, B, C... code letters and sync to Judge Portal"
-                    }
                   >
                     <Shuffle className="mr-2 h-4 w-4 text-primary" />
                     {actionBusy === "codes"
@@ -1233,7 +1383,6 @@ function AdminDashboardPage() {
                 </div>
               )}
 
-              {/* Printable Sheet Header */}
               <div className="border-b-2 border-border pb-4">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div>
@@ -1249,15 +1398,18 @@ function AdminDashboardPage() {
                       Zone: {getZoneLabel(selectedComp.zone)}
                     </p>
                     <p>
-                      Category: {selectedComp.stage === "stage" ? "Stage Program" : "Off-Stage"} (
-                      {selectedComp.isGroup ? "Group" : "Individual"})
+                      Category:{" "}
+                      {selectedComp.section === "games"
+                        ? "Games Arena"
+                        : selectedComp.stage === "stage"
+                          ? "Stage Program"
+                          : "Off-Stage"}
                     </p>
                     <p>Total Entries: {callListRows.length}</p>
                   </div>
                 </div>
               </div>
 
-              {/* Call List Table */}
               <div className="mt-6 overflow-x-auto">
                 <table className="w-full border-collapse text-left text-sm">
                   <thead>
@@ -1335,24 +1487,50 @@ function AdminDashboardPage() {
               </div>
             </section>
           )}
+
+          {/* ================= TAB 3: EVENT POSTER GENERATOR STUDIO ================= */}
+          {activeTab === "posters" && selectedComp && (
+            <section className="rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xl">
+              <div className="mb-6 border-b border-border pb-4">
+                <span className="text-xs font-bold uppercase tracking-widest text-primary">
+                  Official Faded Papyrus PSD Poster Generator
+                </span>
+                <h2 className="font-display mt-1 text-3xl uppercase sm:text-4xl">
+                  {selectedComp.name} — Event Poster Studio
+                </h2>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Choose any of the 8 color themes below to generate a 2400×1350 HD poster using the
+                  official Arts alive Blaze 8.0 artwork frame.
+                </p>
+              </div>
+
+              <PosterGenerator
+                competition={selectedComp}
+                placementsOverride={
+                  selectedAdminResult?.placements && selectedAdminResult.placements.length > 0
+                    ? selectedAdminResult.placements
+                    : selectedComp.placements
+                }
+                state={state}
+              />
+            </section>
+          )}
         </div>
       )}
 
-      {/* ================= TAB 3: ZONE CHAMPIONS, ROSTER & BANNER ================= */}
+      {/* ================= TAB 4: ZONE CHAMPIONS, ROSTER & BANNER ================= */}
       {activeTab === "overview" && (
         <div className="no-print mt-8 space-y-8">
-          {/* Live Star & Pen of the Fest Preview inside Admin */}
           <div className="rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xl">
             <h2 className="font-display text-3xl uppercase">
               Zone Individual Titles — Star & Pen of the Fest
             </h2>
             <p className="mt-1 text-xs text-muted-foreground">
-              Automatically awarded in each zone to the highest-scoring contestant who has won{" "}
-              <strong>at least one 1st Place</strong> in that category (On-Stage ={" "}
-              <strong>Star of the Fest</strong> · Off-Stage = <strong>Pen of the Fest</strong>).
+              Automatically awarded across Higher, Upper, Lower, and Kids Zones to the
+              highest-scoring contestant with at least one 1st-place victory.
             </p>
 
-            <div className="mt-5 grid gap-4 lg:grid-cols-3">
+            <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {zoneChampions.map((zc) => (
                 <div
                   key={zc.zone}
@@ -1363,11 +1541,11 @@ function AdminDashboardPage() {
                   <div className="mt-4 space-y-3 text-sm">
                     <div className="rounded-xl border border-border bg-card p-3.5">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                        ★ Star of the Fest (On-Stage)
+                        ★ Star of the Fest
                       </span>
                       {zc.starOfTheFest.length === 0 ? (
                         <p className="mt-1 text-xs text-muted-foreground">
-                          Awaiting published On-Stage 1st-place results
+                          Awaiting On-Stage 1st-place results
                         </p>
                       ) : (
                         zc.starOfTheFest.map((w) => (
@@ -1388,11 +1566,11 @@ function AdminDashboardPage() {
 
                     <div className="rounded-xl border border-border bg-card p-3.5">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
-                        ✒ Pen of the Fest (Off-Stage)
+                        ✒ Pen of the Fest
                       </span>
                       {zc.penOfTheFest.length === 0 ? (
                         <p className="mt-1 text-xs text-muted-foreground">
-                          Awaiting published Off-Stage 1st-place results
+                          Awaiting Off-Stage 1st-place results
                         </p>
                       ) : (
                         zc.penOfTheFest.map((w) => (

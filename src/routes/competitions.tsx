@@ -1,14 +1,14 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { CheckCircle2, Mic2, Palette, Search, Users } from "lucide-react";
+import { CheckCircle2, Gamepad2, Mic2, Palette, Search, Users } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { ZONES, getZoneLabel, type ProgramStage, type ZoneId } from "@/lib/fest-data";
+import { ZONES, getZoneLabel, type ZoneId } from "@/lib/fest-data";
 import { useFestData } from "@/lib/use-fest";
 
 export const Route = createFileRoute("/competitions")({
   validateSearch: (search: Record<string, unknown>): { zone?: ZoneId } => {
     const z = search["zone"];
-    if (z === "higher" || z === "upper" || z === "lower" || z === "general") {
+    if (z === "higher" || z === "upper" || z === "lower" || z === "kids" || z === "general") {
       return { zone: z };
     }
     return {};
@@ -30,7 +30,7 @@ function CompetitionsPage() {
   const { state } = useFestData();
   const searchParams = Route.useSearch();
   const [zone, setZone] = useState<ZoneId | "all">(searchParams.zone ?? "all");
-  const [stageFilter, setStageFilter] = useState<ProgramStage | "all">("all");
+  const [stageFilter, setStageFilter] = useState<"all" | "stage" | "off-stage" | "games">("all");
   const [search, setSearch] = useState("");
 
   const studentByCode = new Map(state.students.map((s) => [s.code, s]));
@@ -38,7 +38,11 @@ function CompetitionsPage() {
 
   const filtered = state.competitions.filter((comp) => {
     if (zone !== "all" && comp.zone !== zone) return false;
-    if (stageFilter !== "all" && comp.stage !== stageFilter) return false;
+    if (stageFilter === "games" && comp.section !== "games") return false;
+    if (stageFilter === "stage" && comp.stage !== "stage") return false;
+    if (stageFilter === "off-stage" && (comp.stage !== "off-stage" || comp.section === "games")) {
+      return false;
+    }
     if (!search.trim()) return true;
     const q = search.toLowerCase();
     if (comp.name.toLowerCase().includes(q)) return true;
@@ -103,6 +107,7 @@ function CompetitionsPage() {
                 { id: "all", label: "All Types" },
                 { id: "stage", label: "Stage" },
                 { id: "off-stage", label: "Off-Stage" },
+                { id: "games", label: "Games" },
               ] as const
             ).map((item) => (
               <button
@@ -169,7 +174,11 @@ function CompetitionsPage() {
                         {getZoneLabel(comp.zone)}
                       </span>
                       <span className="inline-flex items-center gap-1 rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
-                        {comp.stage === "stage" ? (
+                        {comp.section === "games" ? (
+                          <>
+                            <Gamepad2 className="h-3 w-3 text-primary" /> Games
+                          </>
+                        ) : comp.stage === "stage" ? (
                           <>
                             <Mic2 className="h-3 w-3 text-primary" /> Stage Program
                           </>

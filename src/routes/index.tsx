@@ -730,7 +730,7 @@ function Index() {
         </Reveal>
 
         {/* Quick Zone Directory Cards */}
-        <div className="mt-20 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-20 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           {ZONES.map((z, i) => {
             const eventCount = state.competitions.filter((c) => c.zone === z.id).length;
             const studentCount =
