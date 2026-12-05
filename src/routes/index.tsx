@@ -16,6 +16,7 @@ import {
   ZONES,
   computeStudentSummaries,
   computeTeamStandings,
+  computeZoneChampions,
   festMeta,
   getZoneLabel,
 } from "@/lib/fest-data";
@@ -179,6 +180,11 @@ function Index() {
   const [searchInput, setSearchInput] = useState("");
 
   const standings = computeTeamStandings(state);
+  const zoneChampions = computeZoneChampions(state);
+  const crownedHonors = zoneChampions.flatMap((zc) => [
+    ...zc.starOfTheFest.map((w) => ({ title: `★ Star of the Fest · ${zc.zoneName}`, winner: w })),
+    ...zc.penOfTheFest.map((w) => ({ title: `✒ Pen of the Fest · ${zc.zoneName}`, winner: w })),
+  ]);
   const studentSummaries = computeStudentSummaries(state);
   const publishedComps = state.competitions
     .filter((c) => c.status === "published")
@@ -547,6 +553,39 @@ function Index() {
                   </ul>
                 </div>
               ))}
+            </div>
+          )}
+
+          {crownedHonors.length > 0 && (
+            <div className="mt-6 border-t border-border pt-6">
+              <p className="text-xs font-semibold uppercase tracking-widest text-primary">
+                Zone Champions — Star & Pen of the Fest
+              </p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {crownedHonors.map((h) => (
+                  <Link
+                    key={`${h.title}-${h.winner.student.code}`}
+                    to="/students"
+                    search={{ q: h.winner.student.code }}
+                    className="flex items-center justify-between rounded-2xl border border-primary/35 bg-primary/10 px-4 py-3 transition-colors hover:border-primary"
+                  >
+                    <div>
+                      <span className="block text-[11px] font-bold uppercase text-primary">
+                        {h.title}
+                      </span>
+                      <p className="mt-0.5 font-semibold">
+                        {h.winner.student.name} (#{h.winner.student.code})
+                      </p>
+                      <span className="text-xs text-muted-foreground">
+                        {h.winner.team?.name ?? ""}
+                      </span>
+                    </div>
+                    <span className="font-display text-2xl text-primary">
+                      {h.winner.points} pts
+                    </span>
+                  </Link>
+                ))}
+              </div>
             </div>
           )}
 

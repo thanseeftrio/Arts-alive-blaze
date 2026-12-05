@@ -233,6 +233,71 @@ export function getEvaluatableEntries(comp: Competition, state: FestState): Eval
   return entries;
 }
 
+export function indexToCodeLetter(idx: number): string {
+  let n = idx;
+  let out = "";
+  do {
+    out = String.fromCharCode(65 + (n % 26)) + out;
+    n = Math.floor(n / 26) - 1;
+  } while (n >= 0);
+  return out;
+}
+
+export function generateRandomCodeLetterMap(entries: EvaluatableEntry[]): Record<string, string> {
+  const count = entries.length;
+  if (count === 0) return {};
+  const indices = Array.from({ length: count }, (_, i) => i);
+
+  const randInt = (maxExclusive: number): number => {
+    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+      const buf = new Uint32Array(1);
+      crypto.getRandomValues(buf);
+      return (buf[0] ?? 0) % maxExclusive;
+    }
+    return Math.floor(Math.random() * maxExclusive);
+  };
+
+  for (let i = count - 1; i > 0; i--) {
+    const j = randInt(i + 1);
+    const tmp = indices[i]!;
+    indices[i] = indices[j]!;
+    indices[j] = tmp;
+  }
+
+  // Ensure it is not identical to sequential 0..N-1 when there are 2+ participants
+  if (count >= 2 && indices.every((val, idx) => val === idx)) {
+    const first = indices[0]!;
+    indices[0] = indices[1]!;
+    indices[1] = first;
+  }
+
+  const map: Record<string, string> = {};
+  entries.forEach((entry, i) => {
+    map[entry.entryKey] = indexToCodeLetter(indices[i]!);
+  });
+  return map;
+}
+
+export function compareCodeLetters(a?: string, b?: string): number {
+  if (!a && !b) return 0;
+  if (!a) return 1;
+  if (!b) return -1;
+  if (a.length !== b.length) return a.length - b.length;
+  return a.localeCompare(b);
+}
+
+export function sortEntriesByCodeLetter(
+  entries: EvaluatableEntry[],
+  codeMap?: Record<string, string> | undefined,
+): EvaluatableEntry[] {
+  if (!codeMap || Object.keys(codeMap).length === 0) return entries;
+  return entries.slice().sort((a, b) => {
+    const ca = codeMap[a.entryKey];
+    const cb = codeMap[b.entryKey];
+    return compareCodeLetters(ca, cb);
+  });
+}
+
 export const INITIAL_TEAMS: Team[] = [
   {
     id: "der-zenix",
@@ -879,4 +944,103 @@ export function computeStudentSummaries(state: FestState): StudentSummary[] {
 
 export function getZoneLabel(zone: ZoneId): string {
   return ZONES.find((z) => z.id === zone)?.name ?? zone;
+}
+
+// ================= ZONE CHAMPIONS: STAR OF THE FEST & PEN OF THE FEST =================
+
+export interface ChampionWinner {
+  student: Student;
+  team: Team | null;
+  points: number;
+  firstCount: number;
+  secondCount: number;
+  thirdCount: number;
+  markSum: number;
+  winningEvents: Array<{ name: string; place: 1 | 2 | 3; points: number }>;
+}
+
+export interface ZoneChampionPair {
+  zone: Exclude<ZoneId, "general">;
+  zoneName: string;
+  starOfTheFest: ChampionWinner[]; // On-Stage champion(s) — requires >= 1 First place in On-Stage
+  penOfTheFest: ChampionWinner[]; // Off-Stage champion(s) — requires >= 1 First place in Off-Stage
+}
+
+function computeStageCategoryChampion(
+  state: FestState,
+  zone: Exclude<ZoneId, "general">,
+  stage: ProgramStage,
+): ChampionWinner[] {
+  const teamMap = new Map(state.teams.map((t) => [t.id, t]));
+  const zoneStudents = state.students.filter((s) => s.zone === zone);
+  const stats = new Map<string, ChampionWinner>();
+
+  for (const stu of zoneStudents) {
+    stats.set(stu.code, {
+      student: stu,
+      team: stu.teamId ? (teamMap.get(stu.teamId) ?? null) : null,
+      points: 0,
+      firstCount: 0,
+      secondCount: 0,
+      thirdCount: 0,
+      markSum: 0,
+      winningEvents: [],
+    });
+  }
+
+  for (const comp of state.competitions) {
+    if (comp.status !== "published") continue;
+    if (comp.isGroup) continue;
+    if (comp.zone !== zone || comp.stage !== stage) continue;
+
+    for (const win of comp.placements) {
+      if (!win.studentCode) continue;
+      const rec = stats.get(win.studentCode);
+      if (!rec) continue;
+
+      rec.points += win.points;
+      rec.markSum = Math.round((rec.markSum + (win.avgMark ?? 0)) * 100) / 100;
+      if (win.place === 1) rec.firstCount += 1;
+      if (win.place === 2) rec.secondCount += 1;
+      if (win.place === 3) rec.thirdCount += 1;
+      rec.winningEvents.push({
+        name: comp.name,
+        place: win.place,
+        points: win.points,
+      });
+    }
+  }
+
+  // Must have won 1st place in at least one event in this category & zone
+  const eligible = Array.from(stats.values()).filter(
+    (c) => c.firstCount >= 1 && c.points > 0,
+  );
+  if (eligible.length === 0) return [];
+
+  eligible.sort(
+    (a, b) =>
+      b.points - a.points ||
+      b.firstCount - a.firstCount ||
+      b.secondCount - a.secondCount ||
+      b.markSum - a.markSum,
+  );
+
+  const best = eligible[0]!;
+  return eligible.filter(
+    (c) =>
+      c.points === best.points &&
+      c.firstCount === best.firstCount &&
+      c.secondCount === best.secondCount &&
+      c.markSum === best.markSum,
+  );
+}
+
+export function computeZoneChampions(state: FestState): ZoneChampionPair[] {
+  const studentZones: Array<Exclude<ZoneId, "general">> = ["higher", "upper", "lower"];
+  return studentZones.map((zone) => ({
+    zone,
+    zoneName: getZoneLabel(zone),
+    starOfTheFest: computeStageCategoryChampion(state, zone, "stage"),
+    penOfTheFest: computeStageCategoryChampion(state, zone, "off-stage"),
+  }));
 }

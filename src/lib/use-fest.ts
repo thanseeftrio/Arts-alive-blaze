@@ -50,6 +50,7 @@ export function useFestRealtimeSync() {
         },
         () => {
           void queryClient.invalidateQueries({ queryKey: ["admin-dashboard"] });
+          void queryClient.invalidateQueries({ queryKey: ["judge-dashboard"] });
           void queryClient.invalidateQueries({ queryKey: ["fest-data"] });
         },
       )

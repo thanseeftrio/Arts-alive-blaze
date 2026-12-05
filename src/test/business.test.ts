@@ -4,9 +4,12 @@ import {
   calculateSuggestedPoints,
   computeStudentSummaries,
   computeTeamStandings,
+  computeZoneChampions,
   createInitialFestState,
+  generateRandomCodeLetterMap,
   getEvaluatableEntries,
   publishResultSchema,
+  sortEntriesByCodeLetter,
 } from "@/lib/fest-data";
 
 describe("Arts alive Blaze 8.0 fest rules & roster", () => {
@@ -73,6 +76,46 @@ describe("Arts alive Blaze 8.0 fest rules & roster", () => {
 
     const spellBee = state.competitions.find((c) => c.id === "upper-spell-bee")!;
     expect(getEvaluatableEntries(spellBee, state)).toHaveLength(6);
+  });
+
+  it("awards Star of the Fest & Pen of the Fest only to highest scorer with at least one 1st place", () => {
+    const state = createInitialFestState();
+
+    // Upper Zone Off-Stage: Student 301 wins TWO 2nd places (7 + 7 = 14 pts, ZERO 1st places)
+    // Student 302 wins ONE 1st place (10 pts, ONE 1st place) -> 302 MUST win Pen of the Fest!
+    const spellBee = state.competitions.find((c) => c.id === "upper-spell-bee")!;
+    spellBee.status = "published";
+    spellBee.placements = [
+      { place: 1, studentCode: "302", teamId: "der-zenix", grade: "none", points: 10 },
+      { place: 2, studentCode: "301", teamId: "der-zorvex", grade: "none", points: 7 },
+    ];
+
+    const quiz = state.competitions.find((c) => c.id === "upper-quiz")!;
+    quiz.status = "published";
+    quiz.placements = [
+      { place: 2, studentCode: "301", teamId: "der-zorvex", grade: "none", points: 7 },
+    ];
+
+    // Upper Zone Stage: Student 305 wins 1st in Qirath (10 pts) -> Star of the Fest!
+    const qirath = state.competitions.find((c) => c.id === "upper-qirath")!;
+    qirath.status = "published";
+    qirath.placements = [
+      { place: 1, studentCode: "305", teamId: "der-zorvex", grade: "none", points: 10 },
+    ];
+
+    const champs = computeZoneChampions(state);
+    const upper = champs.find((z) => z.zone === "upper")!;
+    expect(upper.penOfTheFest.map((w) => w.student.code)).toEqual(["302"]);
+    expect(upper.starOfTheFest.map((w) => w.student.code)).toEqual(["305"]);
+  });
+
+  it("generates random non-sequential A-Z code letters and sorts entries A -> Z for judges", () => {
+    const state = createInitialFestState();
+    const qirath = state.competitions.find((c) => c.id === "upper-qirath")!;
+    const entries = getEvaluatableEntries(qirath, state);
+    const codeMap = generateRandomCodeLetterMap(entries);
+    const sorted = sortEntriesByCodeLetter(entries, codeMap);
+    expect(sorted.map((e) => codeMap[e.entryKey])).toEqual(["A", "B", "C", "D", "E", "F", "G"]);
   });
 
   it("validates result publishing inputs with shared schema", () => {

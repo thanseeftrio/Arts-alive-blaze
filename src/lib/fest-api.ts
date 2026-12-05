@@ -155,6 +155,7 @@ export interface JudgeDashboardResponse {
   judgeNo: 1 | 2;
   displayName: string;
   submissions: Record<string, JudgeSubmissionRecord>;
+  codeLetters?: Record<string, Record<string, string>>;
 }
 
 export async function fetchJudgeDashboardClient(
@@ -232,6 +233,7 @@ export interface AdminDashboardResponse {
   displayName: string;
   results: Record<string, AdminCompetitionResult>;
   judgeStatus: Record<string, JudgeCompletionStatus>;
+  codeLetters?: Record<string, Record<string, string>>;
 }
 
 export async function fetchAdminDashboardClient(
@@ -299,6 +301,69 @@ export async function adminUpdateAnnouncementClient(input: {
   });
   if (error || !data) {
     throw new Error(error?.message || "Failed to update announcement");
+  }
+  return data;
+}
+
+export async function adminSaveOffstageScoresClient(input: {
+  identifier: string;
+  password: string;
+  competitionId: string;
+  scores: JudgeScoreInput[];
+  notes?: string;
+}): Promise<{ ok: boolean; savedAt: string }> {
+  const { data, error } = await callRpc<{ ok: boolean; savedAt: string }>(
+    "admin_save_offstage_scores",
+    {
+      p_identifier: input.identifier.trim(),
+      p_password: input.password.trim(),
+      p_competition_id: input.competitionId,
+      p_scores: input.scores,
+      p_notes: input.notes ?? "",
+    },
+  );
+  if (error || !data) {
+    throw new Error(error?.message || "Failed to save Off-Stage scores");
+  }
+  return data;
+}
+
+export async function adminResetOffstageResultClient(input: {
+  identifier: string;
+  password: string;
+  competitionId: string;
+}): Promise<{ ok: boolean; resetAt: string }> {
+  const { data, error } = await callRpc<{ ok: boolean; resetAt: string }>(
+    "admin_reset_offstage_result",
+    {
+      p_identifier: input.identifier.trim(),
+      p_password: input.password.trim(),
+      p_competition_id: input.competitionId,
+    },
+  );
+  if (error || !data) {
+    throw new Error(error?.message || "Failed to reset Off-Stage competition");
+  }
+  return data;
+}
+
+export async function adminSaveCodeLettersClient(input: {
+  identifier: string;
+  password: string;
+  competitionId: string;
+  codeMap: Record<string, string>;
+}): Promise<{ ok: boolean; generatedAt: string }> {
+  const { data, error } = await callRpc<{ ok: boolean; generatedAt: string }>(
+    "admin_save_code_letters",
+    {
+      p_identifier: input.identifier.trim(),
+      p_password: input.password.trim(),
+      p_competition_id: input.competitionId,
+      p_code_map: input.codeMap,
+    },
+  );
+  if (error || !data) {
+    throw new Error(error?.message || "Failed to save Code Letters");
   }
   return data;
 }

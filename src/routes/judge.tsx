@@ -5,6 +5,7 @@ import {
   Award,
   CheckCircle2,
   Clock,
+  Hash,
   Lock,
   LogOut,
   Scale,
@@ -28,9 +29,9 @@ import {
   type JudgeScoreInput,
 } from "@/lib/fest-api";
 import {
-  ZONES,
   getEvaluatableEntries,
   getZoneLabel,
+  sortEntriesByCodeLetter,
   type ZoneId,
 } from "@/lib/fest-data";
 import { useFestData } from "@/lib/use-fest";
@@ -58,6 +59,9 @@ function JudgePortalPage() {
   const { state } = useFestData();
   const queryClient = useQueryClient();
 
+  // Stage-only competitions for Judge Portal (Off-Stage is entered directly by Admin)
+  const stageCompetitions = state.competitions.filter((c) => c.stage === "stage");
+
   const [session, setSession] = useState<SavedJudgeAuth | null>(null);
   const [identifierInput, setIdentifierInput] = useState("");
   const [passwordInput, setPasswordInput] = useState("");
@@ -67,10 +71,9 @@ function JudgePortalPage() {
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "submitted">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCompId, setSelectedCompId] = useState<string>(
-    state.competitions[0]?.id ?? "",
+    stageCompetitions[0]?.id ?? "",
   );
 
-  // Marks state keyed by entryKey -> string input (0..10)
   const [marksDraft, setMarksDraft] = useState<Record<string, string>>({});
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -81,7 +84,11 @@ function JudgePortalPage() {
       const raw = window.sessionStorage.getItem(JUDGE_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as SavedJudgeAuth;
-        if (parsed.identifier && parsed.password && (parsed.role === "judge1" || parsed.role === "judge2")) {
+        if (
+          parsed.identifier &&
+          parsed.password &&
+          (parsed.role === "judge1" || parsed.role === "judge2")
+        ) {
           setSession(parsed);
         }
       }
@@ -94,15 +101,23 @@ function JudgePortalPage() {
     queryKey: ["judge-dashboard", session?.identifier],
     queryFn: () => fetchJudgeDashboardClient(session!.identifier, session!.password),
     enabled: Boolean(session),
-    refetchInterval: 8_000,
+    refetchInterval: 4_000,
   });
 
   const submissions = dashboardQuery.data?.submissions ?? {};
-  const selectedComp = state.competitions.find((c) => c.id === selectedCompId) ?? state.competitions[0];
-  const entries = selectedComp ? getEvaluatableEntries(selectedComp, state) : [];
+  const allCodeLetters = dashboardQuery.data?.codeLetters ?? {};
+
+  const selectedComp =
+    stageCompetitions.find((c) => c.id === selectedCompId) ?? stageCompetitions[0];
+
+  const compCodeMap = selectedComp ? allCodeLetters[selectedComp.id] : undefined;
+  const hasCodeLetters = Boolean(compCodeMap && Object.keys(compCodeMap).length > 0);
+
+  const rawEntries = selectedComp ? getEvaluatableEntries(selectedComp, state) : [];
+  // Sort strictly A -> B -> C -> D when Code Letters have been generated!
+  const entries = sortEntriesByCodeLetter(rawEntries, compCodeMap);
   const existingSubmission = selectedComp ? submissions[selectedComp.id] : undefined;
 
-  // Reset marks form when switching competitions
   useEffect(() => {
     if (!selectedComp) return;
     const sub = submissions[selectedComp.id];
@@ -113,11 +128,13 @@ function JudgePortalPage() {
       }
       setMarksDraft(lockedMap);
     } else {
-      const fresh: Record<string, string> = {};
-      for (const entry of getEvaluatableEntries(selectedComp, state)) {
-        fresh[entry.entryKey] = "";
-      }
-      setMarksDraft(fresh);
+      setMarksDraft((prev) => {
+        const next: Record<string, string> = {};
+        for (const entry of getEvaluatableEntries(selectedComp, state)) {
+          next[entry.entryKey] = prev[entry.entryKey] ?? "";
+        }
+        return next;
+      });
     }
   }, [selectedComp?.id, Boolean(existingSubmission)]);
 
@@ -165,14 +182,16 @@ function JudgePortalPage() {
     if (!selectedComp) return null;
     const prepared: JudgeScoreInput[] = [];
     for (const entry of entries) {
+      const codeTag = compCodeMap?.[entry.entryKey];
+      const displayRef = codeTag ? `Code ${codeTag} (${entry.label})` : entry.label;
       const raw = (marksDraft[entry.entryKey] ?? "").trim();
       if (raw === "") {
-        toast.error(`Please enter marks (0–10) for ${entry.label} (enter 0 if absent).`);
+        toast.error(`Please enter marks (0–10) for ${displayRef} (enter 0 if absent).`);
         return null;
       }
       const num = Number(raw);
       if (Number.isNaN(num) || num < 0 || num > 10) {
-        toast.error(`Invalid mark "${raw}" for ${entry.label}. Marks must be between 0 and 10.`);
+        toast.error(`Invalid mark "${raw}" for ${displayRef}. Marks must be between 0 and 10.`);
         return null;
       }
       prepared.push({
@@ -238,11 +257,11 @@ function JudgePortalPage() {
             Arts alive — Blaze 8.0
           </p>
           <h1 className="font-display mt-1 text-center text-4xl uppercase">
-            Judge Evaluation Portal
+            Stage Judge Portal
           </h1>
           <p className="mt-2 text-center text-sm text-muted-foreground">
-            Sign in with your assigned Judge 1 or Judge 2 credentials to evaluate competitions out
-            of 10 marks.
+            Sign in with your assigned Judge 1 or Judge 2 credentials to evaluate On-Stage
+            competitions in Code Letter order (A, B, C...) out of 10 marks.
           </p>
 
           <form onSubmit={handleLogin} className="mt-6 space-y-4">
@@ -281,7 +300,7 @@ function JudgePortalPage() {
               disabled={authBusy}
               className="w-full rounded-full py-5 font-semibold"
             >
-              {authBusy ? "Authenticating..." : "Sign In to Judge Desk"}
+              {authBusy ? "Authenticating..." : "Sign In to Stage Judge Desk"}
             </Button>
           </form>
 
@@ -296,8 +315,8 @@ function JudgePortalPage() {
     );
   }
 
-  const submittedCount = Object.keys(submissions).length;
-  const filteredCompetitions = state.competitions.filter((c) => {
+  const submittedStageCount = stageCompetitions.filter((c) => Boolean(submissions[c.id])).length;
+  const filteredCompetitions = stageCompetitions.filter((c) => {
     if (zoneFilter !== "all" && c.zone !== zoneFilter) return false;
     const isSub = Boolean(submissions[c.id]);
     if (statusFilter === "pending" && isSub) return false;
@@ -306,13 +325,14 @@ function JudgePortalPage() {
     return c.name.toLowerCase().includes(searchQuery.toLowerCase());
   });
 
-  // Preview ranking before lock
   const previewRows = entries
     .map((entry) => {
       const val = Number(marksDraft[entry.entryKey]);
       return {
         entry,
-        mark: Number.isFinite(val) && (marksDraft[entry.entryKey] ?? "").trim() !== "" ? val : null,
+        codeLetter: compCodeMap?.[entry.entryKey],
+        mark:
+          Number.isFinite(val) && (marksDraft[entry.entryKey] ?? "").trim() !== "" ? val : null,
       };
     })
     .filter((r) => r.mark !== null && r.mark > 0)
@@ -329,10 +349,10 @@ function JudgePortalPage() {
           <div>
             <div className="flex items-center gap-2">
               <span className="rounded-full bg-primary/20 px-2.5 py-0.5 text-xs font-bold uppercase text-primary">
-                {session.role === "judge1" ? "Judge 1" : "Judge 2"}
+                {session.role === "judge1" ? "Judge 1" : "Judge 2"} · Stage Programmes
               </span>
               <span className="inline-flex items-center gap-1 text-xs text-emerald-400">
-                <ShieldCheck className="h-3.5 w-3.5" /> Encrypted Session
+                <ShieldCheck className="h-3.5 w-3.5" /> Live Code Sync
               </span>
             </div>
             <h1 className="font-display mt-0.5 text-3xl uppercase sm:text-4xl">
@@ -343,9 +363,9 @@ function JudgePortalPage() {
 
         <div className="flex flex-wrap items-center gap-3">
           <div className="rounded-2xl border border-border bg-background/60 px-4 py-2 text-xs">
-            <span className="text-muted-foreground">Evaluated: </span>
-            <strong className="font-display text-lg text-primary">{submittedCount}</strong>
-            <span className="text-muted-foreground"> / {state.competitions.length}</span>
+            <span className="text-muted-foreground">Stage Events Evaluated: </span>
+            <strong className="font-display text-lg text-primary">{submittedStageCount}</strong>
+            <span className="text-muted-foreground"> / {stageCompetitions.length}</span>
           </div>
           <Button variant="outline" size="sm" className="rounded-full" onClick={handleLogout}>
             <LogOut className="mr-1.5 h-3.5 w-3.5" /> Sign Out
@@ -355,9 +375,13 @@ function JudgePortalPage() {
 
       {/* Main Layout */}
       <div className="mt-8 grid gap-8 lg:grid-cols-[380px_1fr]">
-        {/* Competition Selector */}
+        {/* Stage Competition Selector */}
         <aside className="rounded-3xl border border-border bg-card p-5">
-          <h2 className="font-display text-2xl uppercase">Competitions</h2>
+          <h2 className="font-display text-2xl uppercase">Stage Competitions</h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Showing On-Stage programmes ({stageCompetitions.length}). Off-Stage results are managed
+            directly by the Organizer.
+          </p>
 
           <div className="relative mt-3">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -365,7 +389,7 @@ function JudgePortalPage() {
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search competition..."
+              placeholder="Search stage competition..."
               className="w-full rounded-full border border-border bg-background py-2 pl-9 pr-3 text-xs text-foreground focus:border-primary focus:outline-none"
             />
           </div>
@@ -401,7 +425,7 @@ function JudgePortalPage() {
                 onClick={() => setStatusFilter(st.id)}
                 className={`flex-1 rounded-xl py-1.5 text-xs font-semibold ${
                   statusFilter === st.id
-                    ? "bg-secondary text-foreground border border-primary/40"
+                    ? "border border-primary/40 bg-secondary text-foreground"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
@@ -413,6 +437,9 @@ function JudgePortalPage() {
           <div className="mt-4 max-h-[540px] space-y-2 overflow-y-auto pr-1">
             {filteredCompetitions.map((comp) => {
               const isLocked = Boolean(submissions[comp.id]);
+              const codesReady = Boolean(
+                allCodeLetters[comp.id] && Object.keys(allCodeLetters[comp.id]!).length > 0,
+              );
               const isActive = selectedComp?.id === comp.id;
               return (
                 <button
@@ -428,7 +455,8 @@ function JudgePortalPage() {
                   <div className="min-w-0 pr-2">
                     <p className="truncate font-semibold">{comp.name}</p>
                     <span className="text-xs text-muted-foreground">
-                      {getZoneLabel(comp.zone)} · {comp.stage === "stage" ? "Stage" : "Off-Stage"}
+                      {getZoneLabel(comp.zone)}
+                      {codesReady ? " · Codes A–Z Ready" : ""}
                     </span>
                   </div>
                   {isLocked ? (
@@ -449,7 +477,7 @@ function JudgePortalPage() {
         {/* Evaluation Sheet */}
         <section className="rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xl">
           {!selectedComp ? (
-            <p className="text-muted-foreground">Select a competition to evaluate.</p>
+            <p className="text-muted-foreground">Select a stage competition to evaluate.</p>
           ) : (
             <form onSubmit={handleOpenConfirm}>
               {/* Sheet Header */}
@@ -460,12 +488,17 @@ function JudgePortalPage() {
                       {getZoneLabel(selectedComp.zone)}
                     </span>
                     <span className="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
-                      {selectedComp.stage === "stage" ? "Stage Program" : "Off-Stage"}
+                      Stage Program
                     </span>
                     <span className="inline-flex items-center gap-1 rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
                       <Users className="h-3 w-3" />{" "}
                       {selectedComp.isGroup ? "Group Ensemble" : "Individual"}
                     </span>
+                    {hasCodeLetters && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-300">
+                        <Hash className="h-3 w-3" /> Ordered by Code Letter (A → Z)
+                      </span>
+                    )}
                   </div>
                   <h2 className="font-display mt-3 text-4xl uppercase sm:text-5xl">
                     {selectedComp.name}
@@ -483,9 +516,18 @@ function JudgePortalPage() {
                 </div>
               </div>
 
+              {/* Code Letter Status Banner */}
+              {!existingSubmission && !hasCodeLetters && (
+                <div className="mt-5 rounded-2xl border border-primary/30 bg-primary/10 px-4 py-3 text-xs text-primary">
+                  <strong>Note:</strong> Stage Code Letters (A, B, C...) have not been generated by
+                  the Organizer yet. As soon as the Organizer generates Code Letters on the Call
+                  List, this sheet automatically re-orders <strong>A → B → C</strong> in real time!
+                </div>
+              )}
+
               {/* Locked Notice or Instructions */}
               {existingSubmission ? (
-                <div className="mt-6 flex items-start gap-3 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-4 text-sm text-emerald-200">
+                <div className="mt-5 flex items-start gap-3 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-4 text-sm text-emerald-200">
                   <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
                   <div>
                     <p className="font-semibold text-emerald-300">
@@ -493,58 +535,73 @@ function JudgePortalPage() {
                     </p>
                     <p className="mt-0.5 text-xs opacity-90">
                       Submitted on {new Date(existingSubmission.submittedAt).toLocaleString()}. Marks
-                      are final and cannot be modified. Once both judges submit, averages and podium
-                      winners are automatically sent to the Chief Organizer for publishing.
+                      are final and cannot be modified.
                     </p>
                   </div>
                 </div>
               ) : (
-                <div className="mt-6 flex items-start gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs sm:text-sm text-amber-100">
+                <div className="mt-5 flex items-start gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs sm:text-sm text-amber-100">
                   <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
                   <div>
                     <p className="font-semibold text-amber-300">
-                      One-Time Final Submission — Please Verify Carefully
+                      Evaluate Performers in Stage Order ({hasCodeLetters ? "Code A, B, C..." : "0–10 Marks"})
                     </p>
                     <p className="mt-0.5 text-xs opacity-90">
-                      Enter a score from <strong>0 to 10</strong> for every listed participant (enter{" "}
-                      <strong>0</strong> if absent). After tapping Submit, marks are permanently
-                      locked—neither you nor the organizer can edit them.
+                      Enter a score from <strong>0 to 10</strong> for each entry (enter{" "}
+                      <strong>0</strong> if absent). Once submitted, marks are permanently locked.
                     </p>
                   </div>
                 </div>
               )}
 
-              {/* Participants Evaluation Table */}
+              {/* Participants Evaluation Table (Ordered A -> B -> C...) */}
               <div className="mt-6 space-y-3">
                 {entries.map((entry, idx) => {
                   const val = marksDraft[entry.entryKey] ?? "";
+                  const codeLetter = compCodeMap?.[entry.entryKey];
                   return (
                     <div
                       key={entry.entryKey}
                       className="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-background/60 p-4 sm:flex-row sm:items-center"
                     >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs font-mono text-muted-foreground">
+                      <div className="flex items-start gap-4 min-w-0">
+                        {codeLetter ? (
+                          <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl border-2 border-primary bg-primary/20 text-center shadow-sm">
+                            <div>
+                              <span className="block text-[9px] font-bold uppercase tracking-wider text-primary/80">
+                                Code
+                              </span>
+                              <span className="font-display text-2xl leading-none text-primary">
+                                {codeLetter}
+                              </span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-border bg-card font-mono text-xs text-muted-foreground">
                             #{idx + 1}
-                          </span>
-                          {entry.chestCode && (
-                            <span className="rounded-lg bg-primary/15 px-2.5 py-0.5 font-mono text-xs font-bold text-primary">
-                              Chest #{entry.chestCode}
-                            </span>
-                          )}
-                          <span className="rounded-full border border-border px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
-                            {entry.teamName}
-                          </span>
-                        </div>
-                        <p className="mt-1.5 text-base font-bold text-foreground sm:text-lg">
-                          {entry.label}
-                        </p>
-                        {entry.memberNames && entry.memberNames.length > 0 && (
-                          <p className="mt-1 text-xs text-muted-foreground">
-                            Members: {entry.memberNames.join(" · ")}
-                          </p>
+                          </div>
                         )}
+
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {entry.chestCode && (
+                              <span className="rounded-lg bg-primary/15 px-2.5 py-0.5 font-mono text-xs font-bold text-primary">
+                                Chest #{entry.chestCode}
+                              </span>
+                            )}
+                            <span className="rounded-full border border-border px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
+                              {entry.teamName}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-base font-bold text-foreground sm:text-lg">
+                            {entry.label}
+                          </p>
+                          {entry.memberNames && entry.memberNames.length > 0 && (
+                            <p className="mt-0.5 text-xs text-muted-foreground">
+                              Members: {entry.memberNames.join(" · ")}
+                            </p>
+                          )}
+                        </div>
                       </div>
 
                       <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
@@ -563,7 +620,7 @@ function JudgePortalPage() {
                             }))
                           }
                           placeholder="0 - 10"
-                          aria-label={`Marks out of 10 for ${entry.label}`}
+                          aria-label={`Marks out of 10 for ${codeLetter ? `Code ${codeLetter} ` : ""}${entry.label}`}
                           className="w-28 rounded-xl border border-primary/40 bg-card px-3.5 py-2.5 text-right font-display text-2xl text-primary focus:border-primary focus:outline-none disabled:opacity-75"
                         />
                         <span className="font-display text-lg text-muted-foreground">/ 10</span>
@@ -585,7 +642,9 @@ function JudgePortalPage() {
                         key={r.entry.entryKey}
                         className="rounded-full border border-border bg-card px-3 py-1"
                       >
-                        <strong>#{i + 1}</strong> {r.entry.label} ({r.mark}/10)
+                        <strong>#{i + 1}</strong>{" "}
+                        {r.codeLetter ? `[Code ${r.codeLetter}] ` : ""}
+                        {r.entry.label} ({r.mark}/10)
                       </span>
                     ))}
                   </div>
@@ -620,17 +679,21 @@ function JudgePortalPage() {
           </DialogDescription>
 
           <div className="mt-4 max-h-60 space-y-1.5 overflow-y-auto rounded-2xl border border-border bg-background/60 p-4 text-sm">
-            {entries.map((entry) => (
-              <div key={entry.entryKey} className="flex items-center justify-between">
-                <span className="truncate pr-3">
-                  {entry.chestCode ? `#${entry.chestCode} ` : ""}
-                  {entry.label}
-                </span>
-                <strong className="font-mono text-primary">
-                  {marksDraft[entry.entryKey] || "0"} / 10
-                </strong>
-              </div>
-            ))}
+            {entries.map((entry) => {
+              const cl = compCodeMap?.[entry.entryKey];
+              return (
+                <div key={entry.entryKey} className="flex items-center justify-between">
+                  <span className="truncate pr-3">
+                    {cl ? <strong className="text-primary">[{cl}] </strong> : null}
+                    {entry.chestCode ? `#${entry.chestCode} ` : ""}
+                    {entry.label}
+                  </span>
+                  <strong className="font-mono text-primary">
+                    {marksDraft[entry.entryKey] || "0"} / 10
+                  </strong>
+                </div>
+              );
+            })}
           </div>
 
           <div className="mt-6 flex flex-wrap justify-end gap-3">

@@ -1,18 +1,22 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
+  Award,
   CheckCircle2,
   ClipboardList,
   Clock,
   Lock,
   LogOut,
+  Palette,
   Printer,
   Radio,
+  RotateCcw,
   Save,
   Scale,
   Search,
   Send,
   ShieldCheck,
+  Shuffle,
   Trophy,
   Users,
 } from "lucide-react";
@@ -21,17 +25,25 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   adminPublishResultClient,
+  adminResetOffstageResultClient,
+  adminSaveCodeLettersClient,
+  adminSaveOffstageScoresClient,
   adminSaveResultClient,
   adminUpdateAnnouncementClient,
   fetchAdminDashboardClient,
   portalLoginClient,
+  type JudgeScoreInput,
 } from "@/lib/fest-api";
 import {
-  ZONES,
+  compareCodeLetters,
   computeTeamStandings,
+  computeZoneChampions,
   festMeta,
+  generateRandomCodeLetterMap,
+  getEvaluatableEntries,
   getZoneLabel,
   type Competition,
+  type ProgramStage,
   type ZoneId,
 } from "@/lib/fest-data";
 import { useFestData } from "@/lib/use-fest";
@@ -56,42 +68,41 @@ const ADMIN_STORAGE_KEY = "blaze8_admin_session_v2";
 
 interface CallListRow {
   slNo: number;
+  entryKey: string;
+  codeLetter?: string | undefined;
   chestCode: string;
-  studentName: string;
+  participantDisplay: string;
+  subMembers?: string | undefined;
   teamName: string;
-  teamColor: string;
   groupLabel?: string | undefined;
 }
 
 function buildCallListRows(
   comp: Competition,
-  students: ReturnType<typeof useFestData>["state"]["students"],
-  teams: ReturnType<typeof useFestData>["state"]["teams"],
+  state: ReturnType<typeof useFestData>["state"],
+  codeMap?: Record<string, string> | undefined,
 ): CallListRow[] {
-  const studentMap = new Map(students.map((s) => [s.code, s]));
-  const teamMap = new Map(teams.map((t) => [t.id, t]));
-  const rows: CallListRow[] = [];
-  let sl = 1;
+  const entries = getEvaluatableEntries(comp, state);
+  const sorted =
+    codeMap && Object.keys(codeMap).length > 0
+      ? entries
+          .slice()
+          .sort((a, b) => compareCodeLetters(codeMap[a.entryKey], codeMap[b.entryKey]))
+      : entries;
 
-  for (const pg of comp.participants) {
-    const team = teamMap.get(pg.teamId);
-    const teamName = team?.name ?? pg.teamId.toUpperCase();
-    const teamColor = team?.color ?? "#d97724";
-
-    for (const code of pg.studentCodes) {
-      const stu = studentMap.get(code);
-      rows.push({
-        slNo: sl++,
-        chestCode: code,
-        studentName: stu ? stu.name : `Contestant #${code}`,
-        teamName,
-        teamColor,
-        groupLabel: pg.groupLabel,
-      });
-    }
-  }
-
-  return rows;
+  return sorted.map((entry, i) => ({
+    slNo: i + 1,
+    entryKey: entry.entryKey,
+    codeLetter: codeMap?.[entry.entryKey],
+    chestCode: entry.chestCode ? `#${entry.chestCode}` : comp.isGroup ? "GROUP" : "—",
+    participantDisplay: entry.label,
+    subMembers:
+      entry.memberNames && entry.memberNames.length > 0
+        ? entry.memberNames.join(" · ")
+        : undefined,
+    teamName: entry.teamName,
+    groupLabel: entry.groupLabel,
+  }));
 }
 
 function AdminDashboardPage() {
@@ -105,13 +116,18 @@ function AdminDashboardPage() {
 
   const [activeTab, setActiveTab] = useState<"results" | "call-list" | "overview">("results");
   const [zoneFilter, setZoneFilter] = useState<ZoneId | "all">("all");
+  const [stageFilter, setStageFilter] = useState<ProgramStage | "all">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCompId, setSelectedCompId] = useState<string>(
     state.competitions[0]?.id ?? "",
   );
 
+  // Off-Stage Admin Score Entry state
+  const [offstageMarks, setOffstageMarks] = useState<Record<string, string>>({});
   const [notesInput, setNotesInput] = useState("");
-  const [actionBusy, setActionBusy] = useState<"save" | "publish" | "banner" | null>(null);
+  const [actionBusy, setActionBusy] = useState<
+    "save" | "publish" | "reset" | "codes" | "banner" | null
+  >(null);
   const [announcementInput, setAnnouncementInput] = useState(state.announcement);
 
   // Interactive on-screen attendance checkboxes for Call List
@@ -144,13 +160,36 @@ function AdminDashboardPage() {
 
   const adminResults = adminQuery.data?.results ?? {};
   const judgeStatuses = adminQuery.data?.judgeStatus ?? {};
+  const allCodeLetters = adminQuery.data?.codeLetters ?? {};
 
   const selectedAdminResult = selectedComp ? adminResults[selectedComp.id] : undefined;
   const selectedJudgeStatus = selectedComp ? judgeStatuses[selectedComp.id] : undefined;
+  const selectedCodeMap = selectedComp ? allCodeLetters[selectedComp.id] : undefined;
+  const hasCodeLetters = Boolean(selectedCodeMap && Object.keys(selectedCodeMap).length > 0);
+  const anyJudgeSubmittedForSelected = Boolean(
+    selectedJudgeStatus?.judge1Submitted || selectedJudgeStatus?.judge2Submitted,
+  );
+
+  const selectedEntries = selectedComp ? getEvaluatableEntries(selectedComp, state) : [];
 
   useEffect(() => {
     setNotesInput(selectedAdminResult?.notes ?? "");
-  }, [selectedComp?.id, selectedAdminResult?.notes]);
+    if (!selectedComp || selectedComp.stage !== "off-stage") return;
+
+    if (selectedAdminResult?.breakdown && selectedAdminResult.breakdown.length > 0) {
+      const populated: Record<string, string> = {};
+      for (const row of selectedAdminResult.breakdown) {
+        populated[row.entryKey] = String(row.avgMark);
+      }
+      setOffstageMarks(populated);
+    } else {
+      const blank: Record<string, string> = {};
+      for (const e of getEvaluatableEntries(selectedComp, state)) {
+        blank[e.entryKey] = "";
+      }
+      setOffstageMarks(blank);
+    }
+  }, [selectedComp?.id, Boolean(selectedAdminResult?.savedInAdmin)]);
 
   useEffect(() => {
     setAnnouncementInput(state.announcement);
@@ -195,7 +234,87 @@ function AdminDashboardPage() {
     toast.info("Signed out of Admin Dashboard");
   };
 
-  const handleSaveToAdmin = async () => {
+  const handleSaveOffstageScores = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!session || !selectedComp || selectedComp.stage !== "off-stage") return;
+
+    const prepared: JudgeScoreInput[] = [];
+    for (const entry of selectedEntries) {
+      const raw = (offstageMarks[entry.entryKey] ?? "").trim();
+      if (raw === "") {
+        toast.error(`Please enter marks (0–10) for ${entry.label} (enter 0 if absent).`);
+        return;
+      }
+      const num = Number(raw);
+      if (Number.isNaN(num) || num < 0 || num > 10) {
+        toast.error(`Invalid mark "${raw}" for ${entry.label}. Marks must be between 0 and 10.`);
+        return;
+      }
+      prepared.push({
+        entryKey: entry.entryKey,
+        label: entry.label,
+        studentCode: entry.studentCode,
+        studentCodes: entry.studentCodes,
+        teamId: entry.teamId,
+        mark: Math.round(num * 100) / 100,
+      });
+    }
+
+    setActionBusy("save");
+    try {
+      await adminSaveOffstageScoresClient({
+        identifier: session.identifier,
+        password: session.password,
+        competitionId: selectedComp.id,
+        scores: prepared,
+        notes: notesInput,
+      });
+      await queryClient.invalidateQueries({ queryKey: ["admin-dashboard"] });
+      toast.success(
+        `Saved "${selectedComp.name}" in Admin Dashboard! Review winners & tap Publish Live when ready.`,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save Off-Stage scores");
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const handleResetOffstage = async () => {
+    if (!session || !selectedComp || selectedComp.stage !== "off-stage") return;
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(
+        `Reset "${selectedComp.name}" so you can re-edit its marks? (If already published, it will also be unpublished until you save & publish again.)`,
+      )
+    ) {
+      return;
+    }
+
+    setActionBusy("reset");
+    try {
+      await adminResetOffstageResultClient({
+        identifier: session.identifier,
+        password: session.password,
+        competitionId: selectedComp.id,
+      });
+      const blank: Record<string, string> = {};
+      for (const e of selectedEntries) blank[e.entryKey] = "";
+      setOffstageMarks(blank);
+      setNotesInput("");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["admin-dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["fest-data"] }),
+      ]);
+      toast.success(`Reset "${selectedComp.name}" — unlocked for fresh mark entry!`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Reset failed");
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const handleSaveStageNote = async () => {
     if (!session || !selectedComp) return;
     setActionBusy("save");
     try {
@@ -206,9 +325,7 @@ function AdminDashboardPage() {
         notes: notesInput,
       });
       await queryClient.invalidateQueries({ queryKey: ["admin-dashboard"] });
-      toast.success(
-        `"${selectedComp.name}" saved privately in Admin Dashboard (not yet visible to audience).`,
-      );
+      toast.success(`"${selectedComp.name}" saved privately in Admin Dashboard.`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Save failed");
     } finally {
@@ -235,6 +352,45 @@ function AdminDashboardPage() {
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Publish failed");
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const handleGenerateCodeLetters = async () => {
+    if (!session || !selectedComp) return;
+    if (anyJudgeSubmittedForSelected) {
+      toast.error("Cannot re-generate code letters after a judge has locked marks.");
+      return;
+    }
+    if (
+      hasCodeLetters &&
+      typeof window !== "undefined" &&
+      !window.confirm(
+        `Code Letters are already assigned for "${selectedComp.name}". Generate a new random shuffle?`,
+      )
+    ) {
+      return;
+    }
+
+    setActionBusy("codes");
+    try {
+      const codeMap = generateRandomCodeLetterMap(selectedEntries);
+      await adminSaveCodeLettersClient({
+        identifier: session.identifier,
+        password: session.password,
+        competitionId: selectedComp.id,
+        codeMap,
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["admin-dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["judge-dashboard"] }),
+      ]);
+      toast.success(
+        `Generated Random Code Letters (A–${String.fromCharCode(64 + selectedEntries.length)}) & synced to Judge Portal in A → Z order!`,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to generate Code Letters");
     } finally {
       setActionBusy(null);
     }
@@ -277,8 +433,8 @@ function AdminDashboardPage() {
             Organizer Command Desk
           </h1>
           <p className="mt-2 text-center text-sm text-muted-foreground">
-            Sign in with your Chief Organizer email and password to manage call lists, review
-            dual-judge evaluations, and publish live results.
+            Sign in with your Chief Organizer email and password to enter Off-Stage scores,
+            generate Stage Code Letters, print Call Lists, and publish live results.
           </p>
 
           <form onSubmit={handleLogin} className="mt-6 space-y-4">
@@ -324,7 +480,7 @@ function AdminDashboardPage() {
           <p className="mt-5 text-center text-xs text-muted-foreground">
             Judge Panel Member?{" "}
             <Link to="/judge" className="font-semibold text-primary underline underline-offset-4">
-              Open Judge Evaluation Portal →
+              Open Stage Judge Portal →
             </Link>
           </p>
         </div>
@@ -332,25 +488,44 @@ function AdminDashboardPage() {
     );
   }
 
-  // Metrics
   const totalComps = state.competitions.length;
   const readyCount = Object.values(adminResults).filter(
     (r) => r.judgeLocked && !r.published,
   ).length;
   const publishedCount = state.competitions.filter((c) => c.status === "published").length;
   const standings = computeTeamStandings(state);
+  const zoneChampions = computeZoneChampions(state);
   const studentByCode = new Map(state.students.map((s) => [s.code, s]));
   const teamById = new Map(state.teams.map((t) => [t.id, t]));
 
   const filteredComps = state.competitions.filter((c) => {
     if (zoneFilter !== "all" && c.zone !== zoneFilter) return false;
+    if (stageFilter !== "all" && c.stage !== stageFilter) return false;
     if (!searchQuery.trim()) return true;
     return c.name.toLowerCase().includes(searchQuery.toLowerCase());
   });
 
   const callListRows = selectedComp
-    ? buildCallListRows(selectedComp, state.students, state.teams)
+    ? buildCallListRows(selectedComp, state, selectedCodeMap)
     : [];
+
+  // Live preview of Off-Stage top 3 while typing
+  const offstagePreview =
+    selectedComp?.stage === "off-stage" && !selectedAdminResult?.savedInAdmin
+      ? selectedEntries
+          .map((entry) => {
+            const val = Number(offstageMarks[entry.entryKey]);
+            return {
+              entry,
+              mark:
+                Number.isFinite(val) && (offstageMarks[entry.entryKey] ?? "").trim() !== ""
+                  ? val
+                  : null,
+            };
+          })
+          .filter((r) => r.mark !== null && r.mark > 0)
+          .sort((a, b) => (b.mark ?? 0) - (a.mark ?? 0))
+      : [];
 
   return (
     <main id="main-content" className="mx-auto max-w-[1700px] px-5 pt-32 pb-28 md:px-8">
@@ -364,7 +539,7 @@ function AdminDashboardPage() {
                 {supabaseConnected ? "Realtime Broadcast Active" : "Connecting Realtime..."}
               </span>
               <span className="inline-flex items-center gap-1 rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
-                <Lock className="h-3 w-3 text-primary" /> Programme & Judge Scores Tamper-Locked
+                <Lock className="h-3 w-3 text-primary" /> Stage Judges Locked · Off-Stage Admin Entry
               </span>
             </div>
             <h1 className="font-display mt-2 text-4xl uppercase sm:text-5xl">
@@ -395,15 +570,18 @@ function AdminDashboardPage() {
               Total Events
             </span>
             <p className="font-display mt-1 text-3xl text-foreground">{totalComps}</p>
-            <span className="text-xs text-muted-foreground">Across 4 Fest Arenas</span>
+            <span className="text-xs text-muted-foreground">
+              {state.competitions.filter((c) => c.stage === "stage").length} Stage ·{" "}
+              {state.competitions.filter((c) => c.stage === "off-stage").length} Off-Stage
+            </span>
           </div>
 
           <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4">
             <span className="text-xs font-semibold uppercase tracking-wider text-amber-300">
-              Ready in Admin (Unpublished)
+              Saved in Admin (Unpublished)
             </span>
             <p className="font-display mt-1 text-3xl text-amber-200">{readyCount}</p>
-            <span className="text-xs text-amber-200/80">Both judges evaluated & saved</span>
+            <span className="text-xs text-amber-200/80">Ready to broadcast live</span>
           </div>
 
           <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4">
@@ -438,21 +616,21 @@ function AdminDashboardPage() {
             variant={activeTab === "results" ? "default" : "outline"}
             onClick={() => setActiveTab("results")}
           >
-            <Trophy className="mr-1.5 h-4 w-4" /> Results & Live Publishing
+            <Trophy className="mr-1.5 h-4 w-4" /> Results & Publishing
           </Button>
           <Button
             className="rounded-full"
             variant={activeTab === "call-list" ? "default" : "outline"}
             onClick={() => setActiveTab("call-list")}
           >
-            <ClipboardList className="mr-1.5 h-4 w-4" /> Competition Call Lists & Print
+            <ClipboardList className="mr-1.5 h-4 w-4" /> Call Lists, Code Letters & Print
           </Button>
           <Button
             className="rounded-full"
             variant={activeTab === "overview" ? "default" : "outline"}
             onClick={() => setActiveTab("overview")}
           >
-            <Users className="mr-1.5 h-4 w-4" /> Roster (34) & Announcement
+            <Users className="mr-1.5 h-4 w-4" /> Champions, Roster & Banner
           </Button>
         </div>
       </div>
@@ -470,12 +648,36 @@ function AdminDashboardPage() {
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search 28 competitions..."
+                placeholder="Search competitions..."
                 className="w-full rounded-full border border-border bg-background py-2 pl-9 pr-3 text-xs text-foreground focus:border-primary focus:outline-none"
               />
             </div>
 
-            <div className="mt-3 flex flex-wrap gap-1.5">
+            {/* Stage vs Off-Stage quick toggle */}
+            <div className="mt-3 flex gap-1.5">
+              {(
+                [
+                  { id: "all", label: "All (28)" },
+                  { id: "off-stage", label: "Off-Stage" },
+                  { id: "stage", label: "Stage" },
+                ] as const
+              ).map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => setStageFilter(st.id)}
+                  className={`flex-1 rounded-xl py-1.5 text-xs font-semibold ${
+                    stageFilter === st.id
+                      ? "border border-primary/40 bg-secondary text-foreground"
+                      : "border border-border/50 text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
               {(["all", "higher", "upper", "lower", "general"] as const).map((z) => (
                 <button
                   key={z}
@@ -492,13 +694,16 @@ function AdminDashboardPage() {
               ))}
             </div>
 
-            <div className="mt-4 max-h-[580px] space-y-2 overflow-y-auto pr-1">
+            <div className="mt-4 max-h-[560px] space-y-2 overflow-y-auto pr-1">
               {filteredComps.map((c) => {
                 const ar = adminResults[c.id];
                 const js = judgeStatuses[c.id];
                 const jCount = (js?.judge1Submitted ? 1 : 0) + (js?.judge2Submitted ? 1 : 0);
                 const isPublished = c.status === "published" || Boolean(ar?.published);
-                const isReady = Boolean(ar?.judgeLocked) && !isPublished;
+                const isReady = Boolean(ar?.savedInAdmin || ar?.judgeLocked) && !isPublished;
+                const codesDone = Boolean(
+                  allCodeLetters[c.id] && Object.keys(allCodeLetters[c.id]!).length > 0,
+                );
                 const active = selectedComp?.id === c.id;
 
                 return (
@@ -516,6 +721,7 @@ function AdminDashboardPage() {
                       <p className="truncate font-semibold">{c.name}</p>
                       <span className="text-xs text-muted-foreground">
                         {getZoneLabel(c.zone)} · {c.stage === "stage" ? "Stage" : "Off-Stage"}
+                        {codesDone ? " · Codes ✓" : ""}
                       </span>
                     </div>
 
@@ -525,7 +731,11 @@ function AdminDashboardPage() {
                       </span>
                     ) : isReady ? (
                       <span className="shrink-0 rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-300">
-                        Ready
+                        Saved
+                      </span>
+                    ) : c.stage === "off-stage" ? (
+                      <span className="shrink-0 rounded-full border border-primary/40 px-2 py-0.5 text-[11px] text-primary">
+                        Admin Entry
                       </span>
                     ) : (
                       <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground">
@@ -538,7 +748,7 @@ function AdminDashboardPage() {
             </div>
           </aside>
 
-          {/* ================= TAB 1: RESULTS & LIVE PUBLISHING ================= */}
+          {/* ================= TAB 1: RESULTS & PUBLISHING ================= */}
           {activeTab === "results" && selectedComp && (
             <section className="rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xl">
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
@@ -548,7 +758,7 @@ function AdminDashboardPage() {
                       {getZoneLabel(selectedComp.zone)}
                     </span>
                     <span className="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
-                      {selectedComp.stage === "stage" ? "Stage Program" : "Off-Stage"}
+                      {selectedComp.stage === "stage" ? "Stage Program (Judge Portal)" : "Off-Stage (Admin Entry)"}
                     </span>
                     <span className="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
                       {selectedComp.isGroup ? "Group Ensemble" : "Individual"}
@@ -559,270 +769,469 @@ function AdminDashboardPage() {
                   </h2>
                 </div>
 
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="rounded-full"
-                  onClick={() => setActiveTab("call-list")}
-                >
-                  <ClipboardList className="mr-1.5 h-4 w-4 text-primary" /> Open Call List & Print
-                </Button>
-              </div>
-
-              {/* Dual Judge Live Status */}
-              <div className="mt-6 grid gap-4 sm:grid-cols-2">
-                <div
-                  className={`rounded-2xl border p-4 ${
-                    selectedJudgeStatus?.judge1Submitted
-                      ? "border-emerald-500/35 bg-emerald-500/10"
-                      : "border-border bg-background/50"
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase tracking-wider text-primary">
-                      Judge Panel 01
-                    </span>
-                    {selectedJudgeStatus?.judge1Submitted ? (
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400">
-                        <CheckCircle2 className="h-4 w-4" /> Locked ✓
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                        <Clock className="h-3.5 w-3.5" /> Awaiting Marks
-                      </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {selectedComp.stage === "off-stage" &&
+                    Boolean(selectedAdminResult?.savedInAdmin) && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={actionBusy !== null}
+                        onClick={handleResetOffstage}
+                        className="rounded-full border-destructive/40 text-destructive hover:bg-destructive hover:text-white"
+                      >
+                        <RotateCcw className="mr-1.5 h-4 w-4" />
+                        {actionBusy === "reset" ? "Resetting..." : "Reset Off-Stage Event"}
+                      </Button>
                     )}
-                  </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {selectedJudgeStatus?.judge1At
-                      ? `Submitted ${new Date(selectedJudgeStatus.judge1At).toLocaleTimeString()}`
-                      : "Judge 1 has not submitted scores for this competition yet."}
-                  </p>
-                </div>
 
-                <div
-                  className={`rounded-2xl border p-4 ${
-                    selectedJudgeStatus?.judge2Submitted
-                      ? "border-emerald-500/35 bg-emerald-500/10"
-                      : "border-border bg-background/50"
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase tracking-wider text-primary">
-                      Judge Panel 02
-                    </span>
-                    {selectedJudgeStatus?.judge2Submitted ? (
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400">
-                        <CheckCircle2 className="h-4 w-4" /> Locked ✓
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                        <Clock className="h-3.5 w-3.5" /> Awaiting Marks
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {selectedJudgeStatus?.judge2At
-                      ? `Submitted ${new Date(selectedJudgeStatus.judge2At).toLocaleTimeString()}`
-                      : "Judge 2 has not submitted scores for this competition yet."}
-                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="rounded-full"
+                    onClick={() => setActiveTab("call-list")}
+                  >
+                    <ClipboardList className="mr-1.5 h-4 w-4 text-primary" /> Call List & Codes
+                  </Button>
                 </div>
               </div>
 
-              {/* Auto-Nominated Podium & Score Sheet */}
-              {!selectedAdminResult?.judgeLocked ? (
-                <div className="mt-8 rounded-3xl border border-dashed border-border bg-background/40 p-10 text-center">
-                  <Scale className="mx-auto h-10 w-10 text-primary/70" />
-                  <h3 className="font-display mt-4 text-3xl uppercase">
-                    Waiting for Dual-Judge Completion
-                  </h3>
-                  <p className="mx-auto mt-2 max-w-lg text-sm text-muted-foreground">
-                    As soon as both <strong>Judge 1</strong> and <strong>Judge 2</strong> submit
-                    their marks out of 10 in the{" "}
-                    <Link to="/judge" className="text-primary underline underline-offset-4">
-                      Judge Evaluation Portal
-                    </Link>
-                    , our automation engine averages their marks, nominates{" "}
-                    <strong>1st (10 pts), 2nd (7 pts), and 3rd (4 pts)</strong>, and saves the
-                    final locked podium right here automatically.
-                  </p>
-                </div>
-              ) : (
-                <div className="mt-8 space-y-6">
-                  {/* Locked Podium Banner */}
-                  <div className="rounded-3xl border border-primary/35 bg-primary/10 p-6">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <Lock className="h-4 w-4 text-primary" />
-                        <h3 className="text-xs font-bold uppercase tracking-widest text-primary">
-                          Auto-Nominated Final Winners (Read-Only · Judge Verified)
-                        </h3>
-                      </div>
-                      <span className="rounded-full bg-background/70 px-3 py-1 text-xs font-semibold text-foreground">
-                        {selectedAdminResult.published || selectedComp.status === "published"
-                          ? "🟢 Published Live to Audience"
-                          : selectedAdminResult.savedInAdmin
-                            ? "🟡 Saved in Admin (Hidden from Audience)"
-                            : "Ready"}
-                      </span>
+              {/* ====== CASE A: OFF-STAGE ADMIN ENTRY FORM (when not saved yet) ====== */}
+              {selectedComp.stage === "off-stage" && !selectedAdminResult?.savedInAdmin ? (
+                <form onSubmit={handleSaveOffstageScores} className="mt-6 space-y-6">
+                  <div className="flex items-start gap-3 rounded-2xl border border-primary/30 bg-primary/10 p-4 text-xs sm:text-sm text-foreground">
+                    <Palette className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+                    <div>
+                      <p className="font-semibold text-primary">
+                        Off-Stage Direct Mark Entry (Out of 10)
+                      </p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        Enter the evaluated marks (0 to 10) for each participant below (enter{" "}
+                        <strong>0</strong> if absent). Tapping <strong>Save in Admin</strong>{" "}
+                        automatically nominates <strong>1st (10 pts), 2nd (7 pts), and 3rd (4 pts)</strong>{" "}
+                        and stages it privately in your dashboard before you tap{" "}
+                        <strong>Publish Live</strong>.
+                      </p>
                     </div>
+                  </div>
 
-                    <div className="mt-4 grid gap-3 md:grid-cols-3">
-                      {selectedAdminResult.placements.map((win, idx) => {
-                        const stu = win.studentCode
-                          ? studentByCode.get(win.studentCode)
-                          : undefined;
-                        const tm = win.teamId ? teamById.get(win.teamId) : undefined;
-                        const medal =
-                          win.place === 1 ? "🥇 1st" : win.place === 2 ? "🥈 2nd" : "🥉 3rd";
-
-                        return (
-                          <div
-                            key={idx}
-                            className="rounded-2xl border border-border bg-card p-4 shadow-md"
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="font-display text-lg text-primary">{medal}</span>
-                              <span className="rounded-full bg-primary/20 px-2.5 py-0.5 font-display text-base text-primary">
-                                +{win.points} pts
+                  <div className="space-y-3">
+                    {selectedEntries.map((entry, idx) => (
+                      <div
+                        key={entry.entryKey}
+                        className="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-background/60 p-4 sm:flex-row sm:items-center"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-mono text-muted-foreground">
+                              #{idx + 1}
+                            </span>
+                            {entry.chestCode && (
+                              <span className="rounded-lg bg-primary/15 px-2.5 py-0.5 font-mono text-xs font-bold text-primary">
+                                Chest #{entry.chestCode}
                               </span>
-                            </div>
-                            <p className="mt-2 font-bold text-foreground">
-                              {win.customLabel ||
-                                (stu ? `${stu.name} (#${stu.code})` : tm?.name || "Winner")}
-                            </p>
-                            <p className="text-xs text-muted-foreground">
-                              {tm?.name ?? ""}
-                              {typeof win.avgMark === "number"
-                                ? ` · Avg ${win.avgMark}/10 (J1: ${win.j1Mark}, J2: ${win.j2Mark})`
-                                : ""}
-                            </p>
+                            )}
+                            <span className="rounded-full border border-border px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
+                              {entry.teamName}
+                            </span>
                           </div>
-                        );
-                      })}
-                    </div>
+                          <p className="mt-1 text-base font-bold text-foreground">
+                            {entry.label}
+                          </p>
+                          {entry.memberNames && entry.memberNames.length > 0 && (
+                            <p className="mt-0.5 text-xs text-muted-foreground">
+                              Members: {entry.memberNames.join(" · ")}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            max="10"
+                            required
+                            value={offstageMarks[entry.entryKey] ?? ""}
+                            onChange={(e) =>
+                              setOffstageMarks((prev) => ({
+                                ...prev,
+                                [entry.entryKey]: e.target.value,
+                              }))
+                            }
+                            placeholder="0 - 10"
+                            className="w-28 rounded-xl border border-primary/40 bg-card px-3.5 py-2.5 text-right font-display text-2xl text-primary focus:border-primary focus:outline-none"
+                          />
+                          <span className="font-display text-lg text-muted-foreground">/ 10</span>
+                        </div>
+                      </div>
+                    ))}
                   </div>
 
-                  {/* Full Averaged Score Breakdown Table */}
-                  <div className="overflow-hidden rounded-2xl border border-border bg-background/50">
-                    <div className="border-b border-border px-5 py-3">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                        Complete Dual-Judge Score Sheet (Out of 10)
-                      </h3>
+                  {offstagePreview.length > 0 && (
+                    <div className="rounded-2xl border border-border bg-background/40 p-4">
+                      <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-primary">
+                        <Award className="h-3.5 w-3.5" /> Auto-Nomination Preview (10 / 7 / 4 pts)
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-2.5 text-xs">
+                        {offstagePreview.slice(0, 3).map((r, i) => (
+                          <span
+                            key={r.entry.entryKey}
+                            className="rounded-full border border-border bg-card px-3 py-1"
+                          >
+                            <strong>
+                              {i === 0 ? "🥇 1st (+10)" : i === 1 ? "🥈 2nd (+7)" : "🥉 3rd (+4)"}:
+                            </strong>{" "}
+                            {r.entry.label} ({r.mark}/10)
+                          </span>
+                        ))}
+                      </div>
                     </div>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-sm">
-                        <thead className="border-b border-border bg-card/70 text-xs uppercase text-muted-foreground">
-                          <tr>
-                            <th className="px-4 py-3">Rank</th>
-                            <th className="px-4 py-3">Contestant / Entry</th>
-                            <th className="px-4 py-3 text-right">Judge 1</th>
-                            <th className="px-4 py-3 text-right">Judge 2</th>
-                            <th className="px-4 py-3 text-right">Total (/20)</th>
-                            <th className="px-4 py-3 text-right">Average (/10)</th>
-                            <th className="px-4 py-3 text-right">Fest Points</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border/60">
-                          {selectedAdminResult.breakdown.map((row) => (
-                            <tr key={row.entryKey}>
-                              <td className="px-4 py-3 font-mono font-bold text-primary">
-                                {row.rank <= 3 ? `#${row.rank}` : row.rank < 999 ? `#${row.rank}` : "—"}
-                              </td>
-                              <td className="px-4 py-3 font-medium">
-                                {row.studentCode ? `#${row.studentCode} — ` : ""}
-                                {row.label}
-                              </td>
-                              <td className="px-4 py-3 text-right font-mono">{row.j1Mark}</td>
-                              <td className="px-4 py-3 text-right font-mono">{row.j2Mark}</td>
-                              <td className="px-4 py-3 text-right font-mono">{row.totalMark}</td>
-                              <td className="px-4 py-3 text-right font-mono font-bold text-primary">
-                                {row.avgMark}
-                              </td>
-                              <td className="px-4 py-3 text-right font-display text-base text-emerald-400">
-                                {row.points > 0 ? `+${row.points}` : "0"}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
+                  )}
 
-                  {/* Optional Public Announcement Note + Separate Save vs Publish Buttons */}
-                  <div className="rounded-2xl border border-border bg-background/50 p-5">
+                  <div>
                     <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                      Optional Result Remark (shown on public result card when published)
+                      Optional Result Remark
                     </label>
                     <input
                       type="text"
                       value={notesInput}
                       onChange={(e) => setNotesInput(e.target.value)}
-                      placeholder="e.g. Congratulations to all finalists!"
-                      className="mt-2 w-full rounded-xl border border-border bg-card px-4 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none"
+                      placeholder="Optional remark shown when published..."
+                      className="mt-1.5 w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm"
                     />
+                  </div>
 
-                    <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
-                      <p className="max-w-md text-xs text-muted-foreground">
-                        <strong>Save in Admin</strong> stores your verification privately in this
-                        dashboard. <strong>Publish Live to Audience</strong> pushes the podium to
-                        all audience phones & screens instantaneously with zero refresh needed.
-                      </p>
+                  <div className="flex justify-end">
+                    <Button
+                      type="submit"
+                      disabled={actionBusy !== null}
+                      className="rounded-full px-8 py-5 font-bold shadow-lg"
+                    >
+                      <Save className="mr-2 h-4 w-4" />
+                      {actionBusy === "save"
+                        ? "Saving to Admin..."
+                        : "Save Off-Stage Result in Admin"}
+                    </Button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  {/* ====== CASE B: STAGE JUDGE TRACKER (only shown for Stage events) ====== */}
+                  {selectedComp.stage === "stage" && (
+                    <div className="mt-6 grid gap-4 sm:grid-cols-2">
+                      <div
+                        className={`rounded-2xl border p-4 ${
+                          selectedJudgeStatus?.judge1Submitted
+                            ? "border-emerald-500/35 bg-emerald-500/10"
+                            : "border-border bg-background/50"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold uppercase tracking-wider text-primary">
+                            Judge Panel 01
+                          </span>
+                          {selectedJudgeStatus?.judge1Submitted ? (
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400">
+                              <CheckCircle2 className="h-4 w-4" /> Locked ✓
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                              <Clock className="h-3.5 w-3.5" /> Awaiting Marks
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {selectedJudgeStatus?.judge1At
+                            ? `Submitted ${new Date(selectedJudgeStatus.judge1At).toLocaleTimeString()}`
+                            : "Judge 1 has not submitted scores for this stage event yet."}
+                        </p>
+                      </div>
 
-                      <div className="flex flex-wrap items-center gap-3">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          disabled={actionBusy !== null}
-                          onClick={handleSaveToAdmin}
-                          className="rounded-full px-6 py-5 font-semibold"
-                        >
-                          <Save className="mr-2 h-4 w-4" />
-                          {actionBusy === "save" ? "Saving..." : "Save in Admin"}
-                        </Button>
-
-                        <Button
-                          type="button"
-                          disabled={actionBusy !== null}
-                          onClick={handlePublishToAudience}
-                          className="rounded-full px-7 py-5 font-bold shadow-lg"
-                        >
-                          <Send className="mr-2 h-4 w-4" />
-                          {actionBusy === "publish"
-                            ? "Broadcasting Live..."
-                            : selectedAdminResult.published || selectedComp.status === "published"
-                              ? "Re-Broadcast Live to Audience"
-                              : "Publish Live to Audience"}
-                        </Button>
+                      <div
+                        className={`rounded-2xl border p-4 ${
+                          selectedJudgeStatus?.judge2Submitted
+                            ? "border-emerald-500/35 bg-emerald-500/10"
+                            : "border-border bg-background/50"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold uppercase tracking-wider text-primary">
+                            Judge Panel 02
+                          </span>
+                          {selectedJudgeStatus?.judge2Submitted ? (
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400">
+                              <CheckCircle2 className="h-4 w-4" /> Locked ✓
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                              <Clock className="h-3.5 w-3.5" /> Awaiting Marks
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {selectedJudgeStatus?.judge2At
+                            ? `Submitted ${new Date(selectedJudgeStatus.judge2At).toLocaleTimeString()}`
+                            : "Judge 2 has not submitted scores for this stage event yet."}
+                        </p>
                       </div>
                     </div>
-                  </div>
-                </div>
+                  )}
+
+                  {/* ====== SAVED / LOCKED PODIUM & PUBLISH PANEL ====== */}
+                  {!selectedAdminResult?.judgeLocked ? (
+                    <div className="mt-8 rounded-3xl border border-dashed border-border bg-background/40 p-10 text-center">
+                      <Scale className="mx-auto h-10 w-10 text-primary/70" />
+                      <h3 className="font-display mt-4 text-3xl uppercase">
+                        Waiting for Dual-Judge Stage Evaluation
+                      </h3>
+                      <p className="mx-auto mt-2 max-w-lg text-sm text-muted-foreground">
+                        Generate random <strong>Code Letters (A–Z)</strong> in the{" "}
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("call-list")}
+                          className="font-semibold text-primary underline underline-offset-4"
+                        >
+                          Call List tab
+                        </button>{" "}
+                        before the event begins. Once both <strong>Judge 1</strong> and{" "}
+                        <strong>Judge 2</strong> submit marks in `/judge`, 1st (10), 2nd (7), and
+                        3rd (4) are nominated here automatically.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="mt-8 space-y-6">
+                      <div className="rounded-3xl border border-primary/35 bg-primary/10 p-6">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Lock className="h-4 w-4 text-primary" />
+                            <h3 className="text-xs font-bold uppercase tracking-widest text-primary">
+                              {selectedComp.stage === "off-stage"
+                                ? "Saved Off-Stage Winners (Tap Reset Above to Re-Edit)"
+                                : "Auto-Nominated Stage Winners (Tamper-Locked · Judge Verified)"}
+                            </h3>
+                          </div>
+                          <span className="rounded-full bg-background/70 px-3 py-1 text-xs font-semibold text-foreground">
+                            {selectedAdminResult.published || selectedComp.status === "published"
+                              ? "🟢 Published Live to Audience"
+                              : "🟡 Saved in Admin (Hidden from Audience)"}
+                          </span>
+                        </div>
+
+                        <div className="mt-4 grid gap-3 md:grid-cols-3">
+                          {selectedAdminResult.placements.map((win, idx) => {
+                            const stu = win.studentCode
+                              ? studentByCode.get(win.studentCode)
+                              : undefined;
+                            const tm = win.teamId ? teamById.get(win.teamId) : undefined;
+                            const medal =
+                              win.place === 1 ? "🥇 1st" : win.place === 2 ? "🥈 2nd" : "🥉 3rd";
+
+                            return (
+                              <div
+                                key={idx}
+                                className="rounded-2xl border border-border bg-card p-4 shadow-md"
+                              >
+                                <div className="flex items-center justify-between">
+                                  <span className="font-display text-lg text-primary">{medal}</span>
+                                  <span className="rounded-full bg-primary/20 px-2.5 py-0.5 font-display text-base text-primary">
+                                    +{win.points} pts
+                                  </span>
+                                </div>
+                                <p className="mt-2 font-bold text-foreground">
+                                  {win.customLabel ||
+                                    (stu ? `${stu.name} (#${stu.code})` : tm?.name || "Winner")}
+                                </p>
+                                <p className="text-xs text-muted-foreground">
+                                  {tm?.name ?? ""}
+                                  {typeof win.avgMark === "number"
+                                    ? selectedComp.stage === "stage"
+                                      ? ` · Avg ${win.avgMark}/10 (J1: ${win.j1Mark}, J2: ${win.j2Mark})`
+                                      : ` · Score ${win.avgMark}/10`
+                                    : ""}
+                                </p>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Score Breakdown Table */}
+                      <div className="overflow-hidden rounded-2xl border border-border bg-background/50">
+                        <div className="border-b border-border px-5 py-3">
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                            {selectedComp.stage === "stage"
+                              ? "Complete Dual-Judge Score Sheet (Out of 10)"
+                              : "Saved Off-Stage Score Sheet (Out of 10)"}
+                          </h3>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-sm">
+                            <thead className="border-b border-border bg-card/70 text-xs uppercase text-muted-foreground">
+                              <tr>
+                                <th className="px-4 py-3">Rank</th>
+                                <th className="px-4 py-3">Contestant / Entry</th>
+                                {selectedComp.stage === "stage" && (
+                                  <>
+                                    <th className="px-4 py-3 text-right">Judge 1</th>
+                                    <th className="px-4 py-3 text-right">Judge 2</th>
+                                  </>
+                                )}
+                                <th className="px-4 py-3 text-right">
+                                  {selectedComp.stage === "stage" ? "Average (/10)" : "Marks (/10)"}
+                                </th>
+                                <th className="px-4 py-3 text-right">Fest Points</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border/60">
+                              {selectedAdminResult.breakdown.map((row) => (
+                                <tr key={row.entryKey}>
+                                  <td className="px-4 py-3 font-mono font-bold text-primary">
+                                    {row.rank <= 3
+                                      ? `#${row.rank}`
+                                      : row.rank < 999
+                                        ? `#${row.rank}`
+                                        : "—"}
+                                  </td>
+                                  <td className="px-4 py-3 font-medium">
+                                    {selectedCodeMap?.[row.entryKey] ? (
+                                      <span className="mr-2 rounded bg-primary/20 px-1.5 py-0.5 font-mono text-xs font-bold text-primary">
+                                        Code {selectedCodeMap[row.entryKey]}
+                                      </span>
+                                    ) : null}
+                                    {row.studentCode ? `#${row.studentCode} — ` : ""}
+                                    {row.label}
+                                  </td>
+                                  {selectedComp.stage === "stage" && (
+                                    <>
+                                      <td className="px-4 py-3 text-right font-mono">
+                                        {row.j1Mark}
+                                      </td>
+                                      <td className="px-4 py-3 text-right font-mono">
+                                        {row.j2Mark}
+                                      </td>
+                                    </>
+                                  )}
+                                  <td className="px-4 py-3 text-right font-mono font-bold text-primary">
+                                    {row.avgMark}
+                                  </td>
+                                  <td className="px-4 py-3 text-right font-display text-base text-emerald-400">
+                                    {row.points > 0 ? `+${row.points}` : "0"}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+
+                      {/* Save vs Publish Action Bar */}
+                      <div className="rounded-2xl border border-border bg-background/50 p-5">
+                        <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                          Optional Result Remark (shown on public result card when published)
+                        </label>
+                        <input
+                          type="text"
+                          value={notesInput}
+                          onChange={(e) => setNotesInput(e.target.value)}
+                          placeholder="e.g. Congratulations to all winners!"
+                          className="mt-2 w-full rounded-xl border border-border bg-card px-4 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none"
+                        />
+
+                        <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
+                          <p className="max-w-md text-xs text-muted-foreground">
+                            <strong>Save in Admin</strong> stores privately in this dashboard.{" "}
+                            <strong>Publish Live to Audience</strong> broadcasts instantaneously to
+                            all audience phones & laptops without any page refresh.
+                          </p>
+
+                          <div className="flex flex-wrap items-center gap-3">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              disabled={actionBusy !== null}
+                              onClick={handleSaveStageNote}
+                              className="rounded-full px-6 py-5 font-semibold"
+                            >
+                              <Save className="mr-2 h-4 w-4" />
+                              {actionBusy === "save" ? "Saving..." : "Save in Admin"}
+                            </Button>
+
+                            <Button
+                              type="button"
+                              disabled={actionBusy !== null}
+                              onClick={handlePublishToAudience}
+                              className="rounded-full px-7 py-5 font-bold shadow-lg"
+                            >
+                              <Send className="mr-2 h-4 w-4" />
+                              {actionBusy === "publish"
+                                ? "Broadcasting Live..."
+                                : selectedAdminResult.published ||
+                                    selectedComp.status === "published"
+                                  ? "Re-Broadcast Live to Audience"
+                                  : "Publish Live to Audience"}
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
             </section>
           )}
 
-          {/* ================= TAB 2: COMPETITION CALL LIST & PRINT SHEET ================= */}
+          {/* ================= TAB 2: COMPETITION CALL LIST, RANDOM CODE LETTERS & PRINT ================= */}
           {activeTab === "call-list" && selectedComp && (
             <section className="print-call-sheet rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xl">
               {/* Action bar (hidden when printing) */}
               <div className="no-print mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-border pb-5">
                 <div>
                   <span className="text-xs font-bold uppercase tracking-widest text-primary">
-                    Stage Manager Participant Gathering Sheet
+                    Participant Gathering & Random Stage Code Generator
                   </span>
                   <h2 className="font-display mt-1 text-3xl uppercase sm:text-4xl">
                     {selectedComp.name} — Call List
                   </h2>
                 </div>
 
-                <Button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="rounded-full px-6 py-5 font-bold shadow-lg"
-                >
-                  <Printer className="mr-2 h-4 w-4" /> Print Call List
-                </Button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={actionBusy !== null || anyJudgeSubmittedForSelected}
+                    onClick={handleGenerateCodeLetters}
+                    className="rounded-full px-5 py-5 font-semibold"
+                    title={
+                      anyJudgeSubmittedForSelected
+                        ? "Code Letters are locked once a judge has submitted scores"
+                        : "Randomly assign A, B, C... code letters and sync to Judge Portal"
+                    }
+                  >
+                    <Shuffle className="mr-2 h-4 w-4 text-primary" />
+                    {actionBusy === "codes"
+                      ? "Generating..."
+                      : hasCodeLetters
+                        ? "Re-Shuffle Code Letters (A–Z)"
+                        : "Generate Random Code Letters (A–Z)"}
+                  </Button>
+
+                  <Button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="rounded-full px-6 py-5 font-bold shadow-lg"
+                  >
+                    <Printer className="mr-2 h-4 w-4" /> Print Call List
+                  </Button>
+                </div>
               </div>
+
+              {hasCodeLetters && (
+                <div className="no-print mb-5 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
+                  <strong>Code Letters Active & Synced to Judge Portal:</strong> Participants below
+                  are sorted in Stage Calling Order (<strong>A → B → C...</strong>). Judges see this
+                  exact same <strong>A → B → C</strong> order in `/judge`!
+                </div>
+              )}
 
               {/* Printable Sheet Header */}
               <div className="border-b-2 border-border pb-4">
@@ -843,79 +1252,82 @@ function AdminDashboardPage() {
                       Category: {selectedComp.stage === "stage" ? "Stage Program" : "Off-Stage"} (
                       {selectedComp.isGroup ? "Group" : "Individual"})
                     </p>
-                    <p>Total Listed Contestants: {callListRows.length}</p>
+                    <p>Total Entries: {callListRows.length}</p>
                   </div>
                 </div>
               </div>
 
               {/* Call List Table */}
-              {callListRows.length === 0 ? (
-                <div className="mt-6 rounded-2xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
-                  This is an open House team competition ({state.teams.map((t) => t.name).join(" vs ")}
-                  ) with representatives reporting directly by house.
-                </div>
-              ) : (
-                <div className="mt-6 overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-sm">
-                    <thead>
-                      <tr className="border-b-2 border-border text-xs uppercase tracking-wider text-muted-foreground">
-                        <th className="py-3 pr-3">Sl.</th>
-                        <th className="px-3 py-3">Chest No.</th>
-                        <th className="px-3 py-3">Contestant Name</th>
-                        <th className="px-3 py-3">Team / House</th>
-                        <th className="px-3 py-3 text-center">Reported</th>
-                        <th className="py-3 pl-3">Signature / Remarks</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border">
-                      {callListRows.map((row) => {
-                        const checkKey = `${selectedComp.id}:${row.chestCode}:${row.groupLabel ?? ""}`;
-                        const isPresent = Boolean(presentMap[checkKey]);
-                        return (
-                          <tr key={checkKey} className="hover:bg-background/40">
-                            <td className="py-3.5 pr-3 font-mono text-xs text-muted-foreground">
-                              {row.slNo}
-                            </td>
-                            <td className="px-3 py-3.5">
-                              <span className="rounded-lg border border-primary/40 bg-primary/10 px-2.5 py-1 font-mono text-sm font-bold text-primary">
-                                #{row.chestCode}
+              <div className="mt-6 overflow-x-auto">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b-2 border-border text-xs uppercase tracking-wider text-muted-foreground">
+                      <th className="py-3 pr-3">Sl.</th>
+                      <th className="px-3 py-3">Code Letter</th>
+                      <th className="px-3 py-3">Chest No.</th>
+                      <th className="px-3 py-3">Contestant / Entry</th>
+                      <th className="px-3 py-3">Team / House</th>
+                      <th className="px-3 py-3 text-center">Reported</th>
+                      <th className="py-3 pl-3">Signature / Remarks</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {callListRows.map((row) => {
+                      const checkKey = `${selectedComp.id}:${row.entryKey}`;
+                      const isPresent = Boolean(presentMap[checkKey]);
+                      return (
+                        <tr key={checkKey} className="hover:bg-background/40">
+                          <td className="py-3.5 pr-3 font-mono text-xs text-muted-foreground">
+                            {row.slNo}
+                          </td>
+                          <td className="px-3 py-3.5">
+                            {row.codeLetter ? (
+                              <span className="inline-grid h-9 w-9 place-items-center rounded-xl border-2 border-primary bg-primary/20 font-display text-lg text-primary">
+                                {row.codeLetter}
                               </span>
-                            </td>
-                            <td className="px-3 py-3.5 font-semibold text-foreground">
-                              {row.studentName}
-                            </td>
-                            <td className="px-3 py-3.5">
-                              <span className="font-semibold">{row.teamName}</span>
-                              {row.groupLabel && (
-                                <span className="ml-1.5 text-xs text-muted-foreground">
-                                  ({row.groupLabel})
-                                </span>
-                              )}
-                            </td>
-                            <td className="px-3 py-3.5 text-center">
-                              <input
-                                type="checkbox"
-                                checked={isPresent}
-                                onChange={(e) =>
-                                  setPresentMap((prev) => ({
-                                    ...prev,
-                                    [checkKey]: e.target.checked,
-                                  }))
-                                }
-                                aria-label={`Mark ${row.studentName} reported`}
-                                className="h-4 w-4 accent-primary"
-                              />
-                            </td>
-                            <td className="py-3.5 pl-3 text-xs text-muted-foreground">
-                              ________________________
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                            ) : (
+                              <span className="text-xs text-muted-foreground">—</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-3.5">
+                            <span className="rounded-lg border border-primary/40 bg-primary/10 px-2.5 py-1 font-mono text-sm font-bold text-primary">
+                              {row.chestCode}
+                            </span>
+                          </td>
+                          <td className="px-3 py-3.5">
+                            <p className="font-semibold text-foreground">
+                              {row.participantDisplay}
+                            </p>
+                            {row.subMembers && (
+                              <p className="mt-0.5 text-xs text-muted-foreground">
+                                {row.subMembers}
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-3 py-3.5 font-semibold">{row.teamName}</td>
+                          <td className="px-3 py-3.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={isPresent}
+                              onChange={(e) =>
+                                setPresentMap((prev) => ({
+                                  ...prev,
+                                  [checkKey]: e.target.checked,
+                                }))
+                              }
+                              aria-label={`Mark ${row.participantDisplay} reported`}
+                              className="h-4 w-4 accent-primary"
+                            />
+                          </td>
+                          <td className="py-3.5 pl-3 text-xs text-muted-foreground">
+                            ________________________
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
 
               <div className="mt-8 flex justify-between border-t border-border pt-6 text-xs text-muted-foreground">
                 <span>Stage Coordinator Signature: ______________________</span>
@@ -926,64 +1338,132 @@ function AdminDashboardPage() {
         </div>
       )}
 
-      {/* ================= TAB 3: ROSTER & ANNOUNCEMENT ================= */}
+      {/* ================= TAB 3: ZONE CHAMPIONS, ROSTER & BANNER ================= */}
       {activeTab === "overview" && (
-        <div className="no-print mt-8 grid gap-8 lg:grid-cols-[420px_1fr]">
-          <form
-            onSubmit={handleSaveAnnouncement}
-            className="h-fit space-y-4 rounded-3xl border border-border bg-card p-6 shadow-xl"
-          >
-            <h2 className="font-display text-3xl uppercase">Live Portal Banner</h2>
-            <p className="text-xs text-muted-foreground">
-              Broadcast an announcement across all student and audience screens instantaneously.
-            </p>
-            <textarea
-              rows={3}
-              value={announcementInput}
-              onChange={(e) => setAnnouncementInput(e.target.value)}
-              className="w-full rounded-2xl border border-border bg-background p-3.5 text-sm text-foreground focus:border-primary focus:outline-none"
-            />
-            <Button
-              type="submit"
-              disabled={actionBusy !== null}
-              className="w-full rounded-full py-5 font-semibold"
-            >
-              <Send className="mr-2 h-4 w-4" />
-              {actionBusy === "banner" ? "Updating..." : "Broadcast Announcement"}
-            </Button>
-
-            <div className="rounded-2xl border border-border bg-background/50 p-4 text-xs text-muted-foreground">
-              <p className="font-semibold text-foreground">Security & Governance Lock</p>
-              <p className="mt-1">
-                Per official Arts alive Blaze 8.0 rules, competition programmes ({totalComps} events)
-                and dual-judge scorecards (1st = 10, 2nd = 7, 3rd = 4) are locked against manual
-                alteration.
-              </p>
-            </div>
-          </form>
-
-          <div className="rounded-3xl border border-border bg-card p-6 shadow-xl">
+        <div className="no-print mt-8 space-y-8">
+          {/* Live Star & Pen of the Fest Preview inside Admin */}
+          <div className="rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xl">
             <h2 className="font-display text-3xl uppercase">
-              Verified Contestants ({state.students.length})
+              Zone Individual Titles — Star & Pen of the Fest
             </h2>
-            <div className="mt-4 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
-              {state.students.map((s) => (
+            <p className="mt-1 text-xs text-muted-foreground">
+              Automatically awarded in each zone to the highest-scoring contestant who has won{" "}
+              <strong>at least one 1st Place</strong> in that category (On-Stage ={" "}
+              <strong>Star of the Fest</strong> · Off-Stage = <strong>Pen of the Fest</strong>).
+            </p>
+
+            <div className="mt-5 grid gap-4 lg:grid-cols-3">
+              {zoneChampions.map((zc) => (
                 <div
-                  key={s.code}
-                  className="flex items-center justify-between rounded-2xl border border-border bg-background/50 px-4 py-3 text-sm"
+                  key={zc.zone}
+                  className="rounded-2xl border border-border bg-background/55 p-5"
                 >
-                  <span>
-                    <strong className="font-mono text-primary">#{s.code}</strong> {s.name}
-                  </span>
-                  <span className="rounded-full border border-border px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
-                    {s.teamId === "der-zenix"
-                      ? "ZENIX"
-                      : s.teamId === "der-zorvex"
-                        ? "ZORVEX"
-                        : getZoneLabel(s.zone)}
-                  </span>
+                  <h3 className="font-display text-2xl uppercase text-primary">{zc.zoneName}</h3>
+
+                  <div className="mt-4 space-y-3 text-sm">
+                    <div className="rounded-xl border border-border bg-card p-3.5">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                        ★ Star of the Fest (On-Stage)
+                      </span>
+                      {zc.starOfTheFest.length === 0 ? (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Awaiting published On-Stage 1st-place results
+                        </p>
+                      ) : (
+                        zc.starOfTheFest.map((w) => (
+                          <div
+                            key={w.student.code}
+                            className="mt-1.5 flex items-center justify-between"
+                          >
+                            <span className="font-bold">
+                              #{w.student.code} {w.student.name}
+                            </span>
+                            <span className="font-display text-lg text-primary">
+                              {w.points} pts
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    <div className="rounded-xl border border-border bg-card p-3.5">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                        ✒ Pen of the Fest (Off-Stage)
+                      </span>
+                      {zc.penOfTheFest.length === 0 ? (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Awaiting published Off-Stage 1st-place results
+                        </p>
+                      ) : (
+                        zc.penOfTheFest.map((w) => (
+                          <div
+                            key={w.student.code}
+                            className="mt-1.5 flex items-center justify-between"
+                          >
+                            <span className="font-bold">
+                              #{w.student.code} {w.student.name}
+                            </span>
+                            <span className="font-display text-lg text-primary">
+                              {w.points} pts
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
                 </div>
               ))}
+            </div>
+          </div>
+
+          <div className="grid gap-8 lg:grid-cols-[420px_1fr]">
+            <form
+              onSubmit={handleSaveAnnouncement}
+              className="h-fit space-y-4 rounded-3xl border border-border bg-card p-6 shadow-xl"
+            >
+              <h2 className="font-display text-3xl uppercase">Live Portal Banner</h2>
+              <p className="text-xs text-muted-foreground">
+                Broadcast an announcement across all student and audience screens instantaneously.
+              </p>
+              <textarea
+                rows={3}
+                value={announcementInput}
+                onChange={(e) => setAnnouncementInput(e.target.value)}
+                className="w-full rounded-2xl border border-border bg-background p-3.5 text-sm text-foreground focus:border-primary focus:outline-none"
+              />
+              <Button
+                type="submit"
+                disabled={actionBusy !== null}
+                className="w-full rounded-full py-5 font-semibold"
+              >
+                <Send className="mr-2 h-4 w-4" />
+                {actionBusy === "banner" ? "Updating..." : "Broadcast Announcement"}
+              </Button>
+            </form>
+
+            <div className="rounded-3xl border border-border bg-card p-6 shadow-xl">
+              <h2 className="font-display text-3xl uppercase">
+                Verified Contestants ({state.students.length})
+              </h2>
+              <div className="mt-4 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+                {state.students.map((s) => (
+                  <div
+                    key={s.code}
+                    className="flex items-center justify-between rounded-2xl border border-border bg-background/50 px-4 py-3 text-sm"
+                  >
+                    <span>
+                      <strong className="font-mono text-primary">#{s.code}</strong> {s.name}
+                    </span>
+                    <span className="rounded-full border border-border px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
+                      {s.teamId === "der-zenix"
+                        ? "ZENIX"
+                        : s.teamId === "der-zorvex"
+                          ? "ZORVEX"
+                          : getZoneLabel(s.zone)}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </div>

@@ -7,6 +7,7 @@ import {
   ZONES,
   computeStudentSummaries,
   computeTeamStandings,
+  computeZoneChampions,
   festMeta,
   getZoneLabel,
   type ZoneId,
@@ -33,6 +34,7 @@ function ResultsPage() {
   const [query, setQuery] = useState("");
 
   const standings = computeTeamStandings(state);
+  const zoneChampions = computeZoneChampions(state);
   const studentSummaries = computeStudentSummaries(state);
   const studentByCode = new Map(state.students.map((s) => [s.code, s]));
   const teamById = new Map(state.teams.map((t) => [t.id, t]));
@@ -159,6 +161,117 @@ function ResultsPage() {
             </Reveal>
           );
         })}
+      </section>
+
+      {/* Zone Individual Titles: Star of the Fest & Pen of the Fest */}
+      <section className="mt-14" aria-label="Zone Champions">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-widest text-primary">
+              Zone Championship Honors
+            </p>
+            <h2 className="font-display mt-1 text-3xl uppercase md:text-5xl">
+              Star & Pen of the Fest
+            </h2>
+          </div>
+          <p className="max-w-md text-xs text-muted-foreground">
+            <strong>Star of the Fest</strong> (On-Stage) & <strong>Pen of the Fest</strong>{" "}
+            (Off-Stage) are awarded in each zone to the highest scorer with at least one 1st-place
+            victory.
+          </p>
+        </div>
+
+        <div className="mt-6 grid gap-5 lg:grid-cols-3">
+          {zoneChampions.map((zc) => (
+            <div
+              key={zc.zone}
+              className="rounded-3xl border border-border bg-card p-6 shadow-lg"
+            >
+              <div className="flex items-center justify-between border-b border-border pb-3">
+                <h3 className="font-display text-3xl uppercase text-primary">{zc.zoneName}</h3>
+                <Sparkles className="h-5 w-5 text-primary/75" />
+              </div>
+
+              <div className="mt-4 space-y-3.5">
+                {/* Star of the Fest */}
+                <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4">
+                  <span className="block text-[11px] font-bold uppercase tracking-widest text-amber-300">
+                    ★ Star of the Fest · On-Stage
+                  </span>
+                  {zc.starOfTheFest.length === 0 ? (
+                    <p className="mt-1.5 text-xs text-muted-foreground">
+                      Awaiting On-Stage results
+                    </p>
+                  ) : (
+                    <div className="mt-2 space-y-2">
+                      {zc.starOfTheFest.map((win) => (
+                        <Link
+                          key={win.student.code}
+                          to="/students"
+                          search={{ q: win.student.code }}
+                          className="flex items-center justify-between gap-2 rounded-xl bg-background/55 px-3.5 py-2.5 transition-colors hover:bg-background/80"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-bold text-foreground">
+                              {win.student.name}{" "}
+                              <span className="font-mono text-xs text-primary">
+                                (#{win.student.code})
+                              </span>
+                            </p>
+                            <span className="text-xs text-muted-foreground">
+                              {win.team?.name ?? zc.zoneName} · {win.firstCount}× 1st Place
+                            </span>
+                          </div>
+                          <span className="font-display shrink-0 text-2xl text-primary">
+                            {win.points} pts
+                          </span>
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Pen of the Fest */}
+                <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4">
+                  <span className="block text-[11px] font-bold uppercase tracking-widest text-emerald-300">
+                    ✒ Pen of the Fest · Off-Stage
+                  </span>
+                  {zc.penOfTheFest.length === 0 ? (
+                    <p className="mt-1.5 text-xs text-muted-foreground">
+                      Awaiting Off-Stage results
+                    </p>
+                  ) : (
+                    <div className="mt-2 space-y-2">
+                      {zc.penOfTheFest.map((win) => (
+                        <Link
+                          key={win.student.code}
+                          to="/students"
+                          search={{ q: win.student.code }}
+                          className="flex items-center justify-between gap-2 rounded-xl bg-background/55 px-3.5 py-2.5 transition-colors hover:bg-background/80"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-bold text-foreground">
+                              {win.student.name}{" "}
+                              <span className="font-mono text-xs text-primary">
+                                (#{win.student.code})
+                              </span>
+                            </p>
+                            <span className="text-xs text-muted-foreground">
+                              {win.team?.name ?? zc.zoneName} · {win.firstCount}× 1st Place
+                            </span>
+                          </div>
+                          <span className="font-display shrink-0 text-2xl text-primary">
+                            {win.points} pts
+                          </span>
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
       </section>
 
       {/* Individual Champions / Top Scorers */}

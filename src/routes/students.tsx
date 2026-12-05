@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import {
   computeStudentSummaries,
+  computeZoneChampions,
   festMeta,
   getZoneLabel,
   type StudentSummary,
@@ -45,6 +46,20 @@ function StudentsPage() {
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
 
   const summaries = computeStudentSummaries(state);
+  const zoneChampions = computeZoneChampions(state);
+  const studentTitlesMap = new Map<string, string[]>();
+  for (const zc of zoneChampions) {
+    for (const w of zc.starOfTheFest) {
+      const arr = studentTitlesMap.get(w.student.code) ?? [];
+      arr.push(`★ Star of the Fest (${zc.zoneName})`);
+      studentTitlesMap.set(w.student.code, arr);
+    }
+    for (const w of zc.penOfTheFest) {
+      const arr = studentTitlesMap.get(w.student.code) ?? [];
+      arr.push(`✒ Pen of the Fest (${zc.zoneName})`);
+      studentTitlesMap.set(w.student.code, arr);
+    }
+  }
 
   useEffect(() => {
     if (searchParams.q) {
@@ -202,6 +217,14 @@ function StudentsPage() {
                 {item.student.name}
               </h2>
               <p className="text-xs text-muted-foreground">{getZoneLabel(item.student.zone)}</p>
+              {(studentTitlesMap.get(item.student.code) ?? []).map((title) => (
+                <span
+                  key={title}
+                  className="mt-2 inline-block rounded-full border border-primary/40 bg-primary/15 px-2.5 py-0.5 text-[11px] font-bold text-primary"
+                >
+                  {title}
+                </span>
+              ))}
             </div>
 
             <div className="mt-5 flex items-center justify-between border-t border-border pt-4 text-xs text-muted-foreground">
